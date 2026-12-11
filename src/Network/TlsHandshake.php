@@ -40,7 +40,11 @@ final class TlsHandshake {
 				if($socket->isClosed()):
 					throw new \RuntimeException('The connection may have been closed due to sending incorrect information to the proxy');
 				else:
-					$chunk .= $socket->read() ?? throw new \RuntimeException('Connection closed by remote host ( EOF ) !');
+					$read = $socket->read();
+					if(is_string($read) === false or strlen($read) === 0):
+						throw new \RuntimeException('Connection closed by remote host ( EOF ) !');
+					endif;
+					$chunk .= $read;
 				endif;
 			} while(empty($chunk));
 		$length = strlen($chunk);

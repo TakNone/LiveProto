@@ -9,10 +9,10 @@ use Tak\Liveproto\Errors\Security;
 use Tak\Liveproto\Errors\TransportError;
 
 final class Http {
-	public function __construct(private readonly string $host,private readonly int $port){
-		$ip = inet_pton($host);
+	public function __construct(private string $host,private readonly int $port){
+		$ip = @inet_pton($host);
 		if($ip !== false and strlen($ip) === 16):
-			$this->host = sprintf('[%s]',$ip);
+			$this->host = sprintf('[%s]',$host);
 		endif;
 	}
 	public function encode(string $body) : string {
@@ -57,12 +57,15 @@ final class Http {
 		else:
 			$close = ($version === '1.0');
 		endif;
-		assert($close === false,'The http connection is closed !');
+		$body = strval(null);
 		if(isset($headers['content-length'])):
 			$length = intval($headers['content-length']);
 			if($length > 0):
 				$body = $tcpClient->read($length);
 			endif;
+		endif;
+		if($close):
+			$tcpClient->close();
 		endif;
 		return $body;
 	}

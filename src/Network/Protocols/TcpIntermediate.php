@@ -23,15 +23,14 @@ final class TcpIntermediate {
 		return $binary->read();
 	}
 	public function decode(object $tcpClient) : string {
-		$exception = new \RuntimeException('The connection with the server is not established !');
 		$lengthBytes = $tcpClient->read(4);
-		assert(empty($lengthBytes) === false,$exception);
+		empty($lengthBytes) === false || throw new \RuntimeException('The connection with the server is not established !');
 		$length = Helper::unpack('V',$lengthBytes);
 		$body = $tcpClient->read($length);
-		assert(empty($body) === false,$exception);
+		empty($body) === false || throw new \RuntimeException('The connection with the server is not established !');
 		if($length === 0x4):
 			$code = Helper::unpack('l',$body);
-			assert($code >= 0,new TransportError(self::class,$code));
+			$code >= 0 || throw new TransportError(self::class,$code);
 		endif;
 		return $body;
 	}

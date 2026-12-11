@@ -45,13 +45,11 @@ final class Socks5SocketConnector {
 		if(isset($username) and isset($password)) $methods .= chr(2);
 		$socket->write(chr(5).chr(strlen($methods)).$methods);
 		$read = function(int $length) use($socket,$timeout) : string {
-			assert($length > 0);
 			$buffer = strval(null);
 			do {
 				$limit = $length - strlen($buffer);
-				assert($limit > 0);
 				$chunk = $socket->read($limit,$timeout);
-				if($chunk === null):
+				if(is_string($chunk) === false or strlen($chunk) === 0):
 					throw new \RuntimeException('The socket was closed before the tunnel could be established');
 				endif;
 				$buffer .= $chunk;

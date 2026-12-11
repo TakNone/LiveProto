@@ -24,9 +24,8 @@ final class TcpAbridged {
 		return $message.$body;
 	}
 	public function decode(object $tcpClient) : string {
-		$exception = new \RuntimeException('The connection with the server is not established !');
 		$lengthByte = $tcpClient->read(1);
-		assert(empty($lengthByte) === false,$exception);
+		empty($lengthByte) === false || throw new \RuntimeException('The connection with the server is not established !');
 		$length = ord($lengthByte);
 		if($length >= 0x7f):
 			$lengthBytes = strval($tcpClient->read(3).chr(0));
@@ -34,10 +33,10 @@ final class TcpAbridged {
 		endif;
 		$length = $length << 2;
 		$body = $tcpClient->read($length);
-		assert(empty($body) === false,$exception);
+		empty($body) === false || throw new \RuntimeException('The connection with the server is not established !');
 		if($length === 0x4):
 			$code = Helper::unpack('l',$body);
-			assert($code >= 0,new TransportError($code));
+			$code >= 0 || throw new TransportError(self::class,$code);
 		endif;
 		return $body;
 	}

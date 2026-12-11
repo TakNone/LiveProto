@@ -31,19 +31,17 @@ final class HttpSocketConnector {
 		else:
 			$authHeader = 'Proxy-Authorization: Basic '.base64_encode($username.':'.$password).CRLF;
 		endif;
-		$ip = inet_pton($host);
+		$ip = @inet_pton($host);
 		if($ip !== false and strlen($ip) === 16):
-			$host = sprintf('[%s]',$ip);
+			$host = sprintf('[%s]',$host);
 		endif;
 		$socket->write('CONNECT '.$host.':'.$port.' HTTP/1.1'.CRLF.'Host: '.$host.':'.$port.CRLF.'Accept: */*'.CRLF.$authHeader.'Connection: keep-Alive'.CRLF.CRLF);
 		$read = function(int $length) use($socket,$timeout) : string {
-			assert($length > 0);
 			$buffer = strval(null);
 			do {
 				$limit = $length - strlen($buffer);
-				assert($limit > 0);
 				$chunk = $socket->read($limit,$timeout);
-				if($chunk === null):
+				if(is_string($chunk) === false or strlen($chunk) === 0):
 					throw new \RuntimeException('The socket was closed before the tunnel could be established');
 				endif;
 				$buffer .= $chunk;

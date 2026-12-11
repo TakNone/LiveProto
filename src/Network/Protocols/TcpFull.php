@@ -29,25 +29,23 @@ final class TcpFull {
 		return $binary->read();
 	}
 	public function decode(object $tcpClient) : string {
-		$exception = new \RuntimeException('The connection with the server is not established !');
-		$invalid = new Security('The response is invalid !');
 		$packetBytes = $tcpClient->read(4);
-		assert(empty($packetBytes) === false,$exception);
+		empty($packetBytes) === false || throw new \RuntimeException('The connection with the server is not established !');
 		$packet = Helper::unpack('l',$packetBytes);
-		assert($packet >= 0,new TransportError(self::class,$packet));
-		assert($packet > 12,$invalid);
+		$packet >= 0 || throw new TransportError(self::class,$packet);
+		$packet > 12 || throw new Security('The response is invalid !');
 		$seqBytes = $tcpClient->read(4);
-		assert(empty($seqBytes) === false,$exception);
+		empty($seqBytes) === false || throw new \RuntimeException('The connection with the server is not established !');
 		$seq = Helper::unpack('V',$seqBytes);
-		assert($seq === $this->server_seqno,$invalid);
+		$seq === $this->server_seqno || throw new Security('The response is invalid !');
 		$this->server_seqno++;
 		$body = $tcpClient->read($packet - 12);
-		assert(empty($body) === false,$exception);
+		empty($body) === false || throw new \RuntimeException('The connection with the server is not established !');
 		$sum = $tcpClient->read(4);
-		assert(empty($sum) === false,$exception);
+		empty($sum) === false || throw new \RuntimeException('The connection with the server is not established !');
 		$checksum = Helper::unpack('V',$sum);
 		$validchecksum = crc32($packetBytes.$seqBytes.$body);
-		assert($checksum === $validchecksum,$invalid);
+		$checksum === $validchecksum || throw new Security('The response is invalid !');
 		return $body;
 	}
 }

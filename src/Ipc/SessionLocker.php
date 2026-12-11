@@ -6,6 +6,8 @@ namespace Tak\Liveproto\Ipc;
 
 use Tak\Liveproto\Utils\Logging;
 
+use function Tak\Asyncio\delay;
+
 final class SessionLocker {
 	private mixed $fp;
 
@@ -33,7 +35,9 @@ final class SessionLocker {
 			$this->commitState(true);
 			if($queue === false):
 				return function() : void {
-					flock($this->fp,LOCK_EX);
+					while(flock($this->fp,LOCK_EX | LOCK_NB) === false):
+						delay(1);
+					endwhile;
 					$this->commitState(false);
 				};
 			else:

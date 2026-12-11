@@ -49,6 +49,7 @@ final class Sender {
 	private array $queue = array();
 	protected Mutex $mutex;
 	private string $receiveLoop;
+	private int $maxQueueLength;
 
 	public const UPDATES = array(0xe317af7e,0x313bc7f8,0x4d6deea5,0x78d4dec1,0x725b04c3,0x74ae4240,0x9015e101);
 
@@ -60,6 +61,7 @@ final class Sender {
 		$this->load = $session->load();
 		$session->reset();
 		$this->mutex = new Mutex;
+		$this->maxQueueLength = intval(Settings::envGuess('MAX_QUEUE_LENGTH',1000));
 		$this->receiveLoop = strval(null);
 		$this->receiveLoop = Loop::defer($this->receivePacket(...));
 		Loop::setErrorHandler($this->errors(...));
@@ -75,12 +77,13 @@ final class Sender {
 		endif;
 	}
 	# https://core.telegram.org/mtproto/service_messages_about_messages#acknowledgment-of-receipt #
-	public function sendAcknowledgement() : void {
+	public function sendAcknowledgement(bool $force = false) : void {
 		$acks = array_unique($this->pendingAcks);
 		$elapsed = intval(time() - $this->lastAckTime);
-		if($acks and (count($acks) >= 0x10 or (60 <= $elapsed and $elapsed <= 120))):
+		if($acks and ($force or count($acks) >= 0x10 or $elapsed >= 60)):
 			$msgsAck = new MTRequest('types.msgsAck',contentRelated : false);
 			$ackRequest = $msgsAck->withParameters(msg_ids : $acks);
+			$ackRequest->getDeferred()->complete();
 			$this->send($ackRequest);
 			$this->pendingAcks = array();
 			$this->lastAckTime = time();
@@ -116,8 +119,10 @@ final class Sender {
 		} catch(RuntimeException $error){
 			Logging::log('Connection Error',$error->getMessage(),E_ERROR);
 			$this->close();
+			$request->getDeferred(lazyInit : false)?->error($error);
 		} catch(Throwable $error){
 			Logging::log('Send Packet',$error->getMessage(),E_WARNING);
+			$request->getDeferred(lazyInit : false)?->error($error);
 		}
 	}
 	public function composePlainMessage(MTRequest $request,int $salt,int $session_id,int $message_id,int $sequence) : string {
@@ -177,62 +182,72 @@ final class Sender {
 	}
 	public function receivedLoop() : void {
 		$lock = $this->mutex->acquire();
-		foreach($this->received as $hash => $object):
-			if(array_key_exists($hash,$this->queue)):
-				$request = $this->queue[$hash];
-				$deferred = $request->getDeferred();
-				if($deferred->isComplete() === false):
-					switch($object->status):
-						case 'success':
-							if(isset($object->result->chats,$object->result->users) and is_array($object->result->chats) and is_array($object->result->users)):
-								$this->handler->saveAccessHash($object->result);
-							endif;
-							if(isset($object->result->vector) and is_callable($object->result->vector)):
-								$constructor = $request->getConstructor();
-								$comments = Tl::parseDocComment($constructor);
-								$return = Tl::parseType($comments['return']);
-								$object->result = call_user_func($object->result->vector,$return['type'],true);
-							endif;
-							if(isset($object->result->bool) and is_callable($object->result->bool)):
-								$object->result = call_user_func($object->result->bool,true);
-							endif;
-							$deferred->complete($object->result);
-							break;
-						case 'error':
-							$deferred->error($object->exception);
-							break;
-						case 'resend':
-							$this->sendPacket($request);
-							$request->keepOldSalt || $this->httpLongPoll();
-							break;
-					endswitch;
-					unset($this->received[$hash]);
+		try {
+			foreach($this->received as $hash => $object):
+				unset($this->received[$hash]);
+				if(array_key_exists($hash,$this->queue)):
+					$request = $this->queue[$hash];
+					$deferred = $request->getDeferred();
+					if($deferred->isComplete() === false):
+						try {
+							switch($object->status):
+								case 'success':
+									if(isset($object->result->chats,$object->result->users) and is_array($object->result->chats) and is_array($object->result->users)):
+										$this->handler->saveAccessHash($object->result);
+									endif;
+									if(isset($object->result->vector) and is_callable($object->result->vector)):
+										$constructor = $request->getConstructor();
+										$comments = Tl::parseDocComment($constructor);
+										$return = Tl::parseType($comments['return']);
+										$object->result = call_user_func($object->result->vector,$return['type'],true);
+									endif;
+									if(isset($object->result->bool) and is_callable($object->result->bool)):
+										$object->result = call_user_func($object->result->bool,true);
+									endif;
+									$deferred->complete($object->result);
+									break;
+								case 'error':
+									$deferred->error($object->exception);
+									break;
+								case 'resend':
+									Loop::queue($this->resendPacket(...),$request);
+									break;
+							endswitch;
+						} catch(Throwable $error){
+							$deferred->isComplete() || $deferred->error($error);
+						}
+					endif;
 				endif;
-			endif;
-		endforeach;
-		$lock->release();
+			endforeach;
+		} finally {
+			$lock->release();
+		}
+	}
+	public function resendPacket(MTRequest $request) : void {
+		$this->sendPacket($request);
+		$request->keepOldSalt || $this->httpLongPoll();
 	}
 	public function receivePacket() : void {
+		$closure = function(string $result) : void {
+			$plain = $this->decryptMTProtoMessage(data : $result,version : 2);
+			list($reader,$salt,$session_id,$message_id,$sequence) = $this->decomposePlainMessage($plain);
+			if($session_id !== $this->load->id):
+				Logging::log('Receive Packet','Server replied with a wrong session id !',E_ERROR);
+			endif;
+			if($message_id % 2 !== 1):
+				Logging::log('Receive Packet','Server sent an even message id !',E_ERROR);
+			endif;
+			try {
+				$this->processMessage($reader,$message_id,$sequence);
+			} catch(Throwable $error){
+				Logging::log('Process Message',$error->getMessage(),E_WARNING);
+			}
+			$this->receivedLoop();
+			$this->gcCleanup();
+		};
 		while(isset($this->receiveLoop)):
 			try {
 				$body = $this->transport->receive();
-				$closure = function(string $result) : void {
-					$plain = $this->decryptMTProtoMessage(data : $result,version : 2);
-					list($reader,$salt,$session_id,$message_id,$sequence) = $this->decomposePlainMessage($plain);
-					if($session_id !== $this->load->id):
-						Logging::log('Receive Packet','Server replied with a wrong session id !',E_ERROR);
-					endif;
-					if($message_id % 2 !== 1):
-						Logging::log('Receive Packet','Server sent an even message id !',E_ERROR);
-					endif;
-					try {
-						$this->processMessage($reader,$message_id,$sequence);
-						$this->receivedLoop();
-						$this->gcCleanup();
-					} catch(Throwable $error){
-						Logging::log('Process Message',$error->getMessage(),E_WARNING);
-					}
-				};
 				Loop::queue($closure,$body);
 			} catch(Security $error){
 				Logging::log('Security',$error->getMessage(),E_NOTICE);
@@ -243,6 +258,7 @@ final class Sender {
 				$this->close();
 			} catch(Throwable $error){
 				Logging::log('Receive Packet',$error->getMessage(),E_WARNING);
+				$this->sendAcknowledgement(force : true);
 				$this->ping();
 				$this->httpLongPoll();
 			}
@@ -313,7 +329,11 @@ final class Sender {
 				$seq_no = $reader->readInt();
 				$length = $reader->readInt();
 				$position = $reader->tellPosition();
-				$this->processMessage($reader,$msg_id,$seq_no);
+				try {
+					$this->processMessage($reader,$msg_id,$seq_no);
+				} catch(Throwable $error){
+					Logging::log('Process Message',$error->getMessage(),E_WARNING);
+				}
 				$reader->setPosition($length + $position);
 			endfor;
 			return;
@@ -361,9 +381,15 @@ final class Sender {
 					$seq_no = $reader->readInt();
 					$bytes = $reader->readInt();
 				else:
-					$result = $reader->readObject(true);
-					$this->received[$hash] = (object) ['status'=>'success','result'=>$result];
-					if(in_array($constructorId,self::UPDATES)):
+					try {
+						$result = $reader->readObject(true);
+						$this->received[$hash] = (object) ['status'=>'success','result'=>$result];
+					} catch(Throwable $error){
+						Logging::log('RPC',$error->getMessage(),E_WARNING);
+						$this->received[$hash] = (object) ['status'=>'error','exception'=>$error];
+						$result = null;
+					}
+					if(is_object($result) and in_array($constructorId,self::UPDATES)):
 						$this->handler->processUpdate($result);
 					endif;
 				endif;
@@ -431,6 +457,7 @@ final class Sender {
 			if($hash = $this->getHashQueue($req_msg_id,self::BY_MSG_ID)):
 				$now = $reader->readInt();
 				$count = $reader->readInt();
+				$salts = array();
 				# future_salt#0949d9dc valid_since:int valid_until:int salt:long = FutureSalt; #
 				for($i = 0;$i < $count;$i++):
 					$valid_since = $reader->readInt();
@@ -462,7 +489,6 @@ final class Sender {
 			$this->handler->processUpdate($reader->readObject(true));
 		else:
 			Logging::log('Process Message','Unknown message : 0x'.dechex($constructorId),E_WARNING);
-			var_dump($reader->readObject(true));
 		endif;
 		if($sequence % 2 === 1):
 			$this->pendingAcks []= $message_id;
@@ -545,7 +571,7 @@ final class Sender {
 		 */
 		$before = count($this->queue);
 		$this->queue = array_filter($this->queue,fn(MTRequest $request) : bool => $request->getDeferred(lazyInit : false)?->isComplete() == false);
-		$this->queue = array_slice(array : $this->queue,offset : - Settings::envGuess('MAX_QUEUE_LENGTH',1000),preserve_keys : true);
+		$this->queue = array_slice(array : $this->queue,offset : - $this->maxQueueLength,preserve_keys : true);
 		$after = count($this->queue);
 		if($before - $after > 0):
 			Logging::log('Garbage Collection','Cleanup : '.strval($before - $after));
@@ -557,8 +583,16 @@ final class Sender {
 		throw $error;
 	}
 	public function close() : void {
-		unset($this->receiveLoop);
-		Logging::log('Sender','Closed !',E_WARNING);
+		if(isset($this->receiveLoop)):
+			unset($this->receiveLoop);
+			$queue = $this->queue;
+			$this->queue = array();
+			$this->received = array();
+			foreach($queue as $request):
+				$request->getDeferred(lazyInit : false)?->error(new RuntimeException('The connection was closed before a response was received !'));
+			endforeach;
+			Logging::log('Sender','Closed !',E_WARNING);
+		endif;
 	}
 	public function __invoke(MTRequest $raw) : mixed {
 		$this->sendPacket($raw);

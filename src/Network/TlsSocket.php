@@ -31,7 +31,7 @@ final class TlsSocket {
 				throw new \RuntimeException('Connection closed');
 			else:
 				$buffer = $this->socket->read($size - strlen($result),$timeout);
-				if(is_null($buffer) === false):
+				if(is_string($buffer) and strlen($buffer) > 0):
 					$result .= $buffer;
 				else:
 					$this->socket->close();
@@ -45,12 +45,7 @@ final class TlsSocket {
 		Logging::log('Tls Handshake','TLS recording started ...');
 		$header = $this->readexactly(self::HEADER_LENGTH,$timeout);
 		$size = Helper::unpack('n',substr($header,0x3,0x2));
-		$read = $this->socket->read($size,$timeout);
-		if(is_null($read)):
-			$this->socket->close();
-			throw new \RuntimeException('Connection closed by remote host ( EOF ) !');
-		endif;
-		assert(strlen($read) === $size,new \RuntimeException('The exact size of the bytes was not read'));
+		$read = $this->readexactly($size,$timeout);
 		$this->buffer .= $read;
 		Logging::log('Tls Handshake','A data of length '.strlen($read).' was obtained from recording TLS');
 	}

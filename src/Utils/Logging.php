@@ -32,6 +32,8 @@ final class Logging {
 	}
 	static public function log(string $name,mixed $text,int $level = E_ALL) : void {
 		static $log = null;
+		static $size = 0;
+		static $checked = 0;
 		if(boolval(error_reporting() & $level) === false) return;
 		if(array_key_exists($level,self::COLORS)):
 			$message = self::COLORS[$level]['message'];
@@ -40,20 +42,24 @@ final class Logging {
 			throw new \InvalidArgumentException('The log level is invalid or not supported');
 		endif;
 		if(Tools::inDestructor() === false and self::$maxsize > 0):
-			if(exists(self::$path) and getSize(self::$path) >= self::$maxsize):
+			if($checked < time() and $checked = time()):
+				$size = exists(self::$path) ? getSize(self::$path) : -1;
+			endif;
+			if($size >= self::$maxsize):
 				try {
 					deleteFile(self::$path);
 				} catch(\Throwable $error){
 					error_log('Error while deleting previous log : '.$error->getMessage());
 				} finally {
 					$log = null;
+					$size = -1;
 				}
 			endif;
-			if(exists(self::$path) === false or is_null($log)):
+			if($size < 0 or is_null($log)):
 				$log = openFile(self::$path,'a+');
 			endif;
-			$backtrace = debug_backtrace();
-			$log->write(str_pad($name.' ( '.$message.' ) ',0x20,chr(0x20),STR_PAD_RIGHT).'[ '.date('Y/m/d H:i:s').' ]'.' : '.print_r($text,true).' on line '.$backtrace[false]['line'].PHP_EOL);
+			$backtrace = debug_backtrace(options : DEBUG_BACKTRACE_IGNORE_ARGS,limit : 1);
+			$size += $log->write(str_pad($name.' ( '.$message.' ) ',0x20,chr(0x20),STR_PAD_RIGHT).'[ '.date('Y/m/d H:i:s').' ]'.' : '.print_r($text,true).' on line '.$backtrace[false]['line'].PHP_EOL);
 		endif;
 		if(self::$hide === false):
 			Tools::colorize(str_pad($message,10,chr(0x20),STR_PAD_RIGHT).' : '.print_r($text,true),...$settings);

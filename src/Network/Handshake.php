@@ -31,7 +31,7 @@ final class Handshake {
 	public function authentication(int $dc_id = 0,bool $test_mode = false,bool $media_only = false,int $expires_in = 0) : array {
 		$nonce = strval(gmp_import(random_bytes(0x10)));
 		$reqPQ = $this(method : 'reqPqMulti',nonce : $nonce);
-		assert($reqPQ->nonce === $nonce,new Security('Nonce from server is not equal to nonce !'));
+		$reqPQ->nonce === $nonce || throw new Security('Nonce from server is not equal to nonce !');
 		$serverNonce = $reqPQ->server_nonce;
 		$pq = intval(gmp_import($reqPQ->pq));
 		$newNonce = strval(gmp_import(random_bytes(0x20)));
@@ -74,8 +74,8 @@ final class Handshake {
 			throw new \RuntimeException('Fingerprint not found !');
 		endif;
 		$reqDH = $this(method : 'reqDHParams',nonce : $nonce,server_nonce : $serverNonce,p : gmp_export(min($p,$q)),q : gmp_export(max($p,$q)),public_key_fingerprint : $fingerprint,encrypted_data : $cipher);
-		assert($reqDH->nonce === $nonce,new Security('Nonce from server is not equal to nonce !'));
-		assert($reqDH->server_nonce === $serverNonce,new Security('Server nonce from server is not equal to server nonce !'));
+		$reqDH->nonce === $nonce || throw new Security('Nonce from server is not equal to nonce !');
+		$reqDH->server_nonce === $serverNonce || throw new Security('Server nonce from server is not equal to server nonce !');
 		if($reqDH instanceof \Tak\Liveproto\Tl\Types\Other\ServerDHParamsFail):
 			throw new \Exception('Server DH Params Fail !');
 		endif;
@@ -90,9 +90,9 @@ final class Handshake {
 		$serverDHInnerData = $dhInner->readObject();
 		$randomBytes = strlen($dhInner->read());
 		$answer = $randomBytes > 0 ? substr($decrypted,20,-abs($randomBytes)) : substr($decrypted,20);
-		assert(sha1($answer,true) === $answerHash,new Security('The hashed answer is not equal to the hash received from the server !'));
-		assert($serverDHInnerData->nonce === $nonce,new Security('Nonce from server is not equal to nonce !'));
-		assert($serverDHInnerData->server_nonce === $serverNonce,new Security('Server nonce from server is not equal to server nonce !'));
+		sha1($answer,true) === $answerHash || throw new Security('The hashed answer is not equal to the hash received from the server !');
+		$serverDHInnerData->nonce === $nonce || throw new Security('Nonce from server is not equal to nonce !');
+		$serverDHInnerData->server_nonce === $serverNonce || throw new Security('Server nonce from server is not equal to server nonce !');
 		$g = $serverDHInnerData->g;
 		$dhPrime = strval(gmp_import($serverDHInnerData->dh_prime));
 		Security::checkGoodPrime($dhPrime,$g);
@@ -111,12 +111,12 @@ final class Handshake {
 			$clientDhEncrypted = Aes::encrypt(sha1($data,true).$data,$key,$iv);
 			Logging::log('Aes','Encrypt ige length = '.strlen($clientDhEncrypted));
 			$setClientDH = $this(method : 'setClientDHParams',nonce : $nonce,server_nonce : $serverNonce,encrypted_data : $clientDhEncrypted);
-			assert($setClientDH->nonce === $nonce,new Security('Nonce from server is not equal to nonce !'));
-			assert($setClientDH->server_nonce === $serverNonce,new Security('Server nonce from server is not equal to server nonce !'));
+			$setClientDH->nonce === $nonce || throw new Security('Nonce from server is not equal to nonce !');
+			$setClientDH->server_nonce === $serverNonce || throw new Security('Server nonce from server is not equal to server nonce !');
 			$authKey = new AuthKey(gab : $g_a_b,expires_at : $expires_at);
 			if($setClientDH instanceof \Tak\Liveproto\Tl\Types\Other\DhGenOk):
 				$newNonceHashCalculated = $authKey->calcNewNonceHash(gmp_export($newNonce,0x20),0x1);
-				assert($setClientDH->new_nonce_hash1 === $newNonceHashCalculated,new Security('Nonce hash 1 is not equal to nonce hash calculated !'));
+				$setClientDH->new_nonce_hash1 === $newNonceHashCalculated || throw new Security('Nonce hash 1 is not equal to nonce hash calculated !');
 				$genSalt = new Binary();
 				$genSalt->write(substr(gmp_export($newNonce,0x20),0,8) ^ substr(gmp_export($serverNonce,0x10),0,8));
 				$salt = $genSalt->readLong();
@@ -126,12 +126,12 @@ final class Handshake {
 				return array($authKey,$timeOffset,$salt,$salt_valid_until);
 			elseif($setClientDH instanceof \Tak\Liveproto\Tl\Types\Other\DhGenRetry):
 				$newNonceHashCalculated = $authKey->calcNewNonceHash(gmp_export($newNonce,0x20),0x2);
-				assert($setClientDH->new_nonce_hash2 === $newNonceHashCalculated,new Security('Nonce hash 2 is not equal to nonce hash calculated !'));
+				$setClientDH->new_nonce_hash2 === $newNonceHashCalculated || throw new Security('Nonce hash 2 is not equal to nonce hash calculated !');
 				Logging::log('Handshake','Dh gen retry !',E_ERROR);
 				continue;
 			elseif($setClientDH instanceof \Tak\Liveproto\Tl\Types\Other\DhGenFail):
 				$newNonceHashCalculated = $authKey->calcNewNonceHash(gmp_export($newNonce,0x20),0x3);
-				assert($setClientDH->new_nonce_hash3 === $newNonceHashCalculated,new Security('Nonce hash 3 is not equal to nonce hash calculated !'));
+				$setClientDH->new_nonce_hash3 === $newNonceHashCalculated || throw new Security('Nonce hash 3 is not equal to nonce hash calculated !');
 				Logging::log('Handshake','Dh gen fail !',E_ERROR);
 				break;
 			else:

@@ -25,7 +25,7 @@ final class PlainSender {
 		$reader = new Binary();
 		$reader->write($body);
 		$authKeyId = $reader->readLong();
-		assert($authKeyId === 0,new Security('The auth key id must be equal to zero !'));
+		$authKeyId === 0 || throw new Security('The auth key id must be equal to zero !');
 		$msgId = $reader->readLong();
 		$messageLength = $reader->readInt();
 		$message = $reader->read($messageLength);

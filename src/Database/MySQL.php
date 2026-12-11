@@ -16,6 +16,7 @@ use PDO;
 
 final class MySQL implements AbstractDB , AbstractPeers {
 	protected object $connection;
+	private array $columns = array();
 
 	public function __construct(string $server,string $username,string $password,string $database){
 		$this->connection = new PDO('mysql:host='.$server.'; dbname='.$database.'; charset=utf8mb4',$username,$password);
@@ -37,6 +38,7 @@ final class MySQL implements AbstractDB , AbstractPeers {
 		try {
 			if($this->exists($table,$key) === false){
 				$this->connection->exec('ALTER TABLE '.$table.' ADD COLUMN IF NOT EXISTS '.$key.chr(32).$type);
+				unset($this->columns[$table]);
 			}
 			$this->connection->prepare('UPDATE '.$table.' SET '.$key.' = :new')->execute(['new'=>$value]);
 		} catch(\Throwable $error){
@@ -55,11 +57,17 @@ final class MySQL implements AbstractDB , AbstractPeers {
 	}
 	public function delete(string $table,string $key) : void {
 		$this->connection->exec('ALTER TABLE '.$table.' DROP COLUMN '.$key);
+		unset($this->columns[$table]);
 	}
 	public function exists(string $table,string $key) : bool {
-		$stmt = $this->connection->query('DESCRIBE '.$table);
-		$columns = $stmt->fetchAll(PDO::FETCH_COLUMN);
-		return in_array($key,$columns);
+		return boolval(array_key_exists($key,$this->columns($table)));
+	}
+	private function columns(string $table) : array {
+		if(isset($this->columns[$table]) === false){
+			$stmt = $this->connection->query('SHOW COLUMNS FROM '.$table);
+			$this->columns[$table] = array_column($stmt->fetchAll(),'Type','Field');
+		}
+		return $this->columns[$table];
 	}
 	public function initPeer(string $table) : bool {
 		if($this->connection->query('SHOW TABLES LIKE '.chr(39).$table.chr(39))->fetch()){
@@ -74,9 +82,12 @@ final class MySQL implements AbstractDB , AbstractPeers {
 		$lock = $mutex->acquire();
 		try {
 			$keys = array_keys($value);
-			foreach($value as $key=>$val){
-				$type = Tools::inferType($val);
-				$this->connection->exec('ALTER TABLE '.$table.' ADD COLUMN IF NOT EXISTS `'.$key.'` '.$type);
+			foreach($value as $key => $val){
+				if($this->exists($table,$key) === false){
+					$type = Tools::inferType($val);
+					$this->connection->exec('ALTER TABLE '.$table.' ADD COLUMN IF NOT EXISTS `'.$key.'` '.$type);
+					unset($this->columns[$table]);
+				}
 			}
 			$cols = implode(chr(96).chr(44).chr(96),$keys);
 			$placeholders = chr(58).implode(chr(44).chr(58),$keys);
@@ -101,12 +112,9 @@ final class MySQL implements AbstractDB , AbstractPeers {
 		$this->connection->prepare('DELETE FROM '.$table.' WHERE '.$key.' = :value')->execute(['value'=>$value]);
 	}
 	private function castTypes(string $table,array $datas) : array {
-		$stmt = $this->connection->query('SHOW COLUMNS FROM '.$table);
-		while($column = $stmt->fetch()){
-			$field = strval($column['Field'] ?? null);
-			$type = strval($column['Type'] ?? null);
+		foreach($this->columns($table) as $field => $type){
 			if(array_key_exists($field,$datas)){
-				$datas[$field] = Tools::specifyType($type,$datas[$field]);
+				$datas[$field] = Tools::specifyType(strval($type),$datas[$field]);
 			}
 		}
 		return $datas;

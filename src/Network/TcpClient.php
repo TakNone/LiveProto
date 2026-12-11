@@ -24,6 +24,7 @@ final class TcpClient {
 
 	public function __construct(int $domain){
 		$this->socket = new StreamSocket($domain);
+		$this->socket->setOption(SO_KEEPALIVE,1);
 		if(defined('TCP_KEEPIDLE')):
 			$this->socket->setOption(TCP_KEEPIDLE,5,SOL_TCP);
 		endif;

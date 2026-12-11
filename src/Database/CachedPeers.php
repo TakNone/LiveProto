@@ -58,6 +58,12 @@ final class CachedPeers {
 	public function __sleep() : array {
 		return array('name','datas');
 	}
+	public function __wakeup() : void {
+		foreach($this->datas as $type => $rows):
+			$this->datas[$type] = array();
+			$this->setPeers($type,array_reverse($rows));
+		endforeach;
+	}
 }
 
 ?>

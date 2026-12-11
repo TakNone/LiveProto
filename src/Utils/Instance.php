@@ -35,8 +35,8 @@ abstract class Instance implements Stringable , JsonSerializable , ArrayAccess {
 		return isset($this->sdtClass[$name]);
 	}
 	public function __call(string $name,array $arguments) : mixed {
-		if($this->$name and is_callable($this->$name)):
-			return call_user_func($this->$name,...$arguments);
+		if(isset($this->sdtClass[$name]) and is_callable($this->sdtClass[$name])):
+			return call_user_func($this->sdtClass[$name],...$arguments);
 		elseif(isset($this->client)):
 			return call_user_func(array($this->client,$name),...$arguments);
 		else:

@@ -57,17 +57,15 @@ final class Binary implements Stringable {
 	}
 	public function readBool(bool $undo = false) : bool {
 		if($undo) $this->undo();
-		$object = new \Tak\Liveproto\Tl\Types\Other\BoolFalse;
-		$request = $object->request();
-		return boolval($this->readInt() !== $request->readInt());
+		return boolval($this->readInt() !== 0xbc799737);
 	}
 	public function readVector(string $type,bool $undo = false) : array {
 		if($undo) $this->undo();
-		$vector = array();
 		$vector_id = $this->readInt();
 		if($vector_id !== 0x1cb5c415):
 			throw new \RuntimeException('The constructor id of the vector is wrong : '.dechex($vector_id));
 		endif;
+		$vector = array();
 		$length = $this->readInt();
 		for($i = 0;$i < $length;$i++):
 			$vector[] = match(strtolower($type)){
@@ -88,12 +86,11 @@ final class Binary implements Stringable {
 	public function readObject(bool $undo = false) : object {
 		if($undo) $this->undo();
 		$constructorId = $this->readInt();
-		$response = match(intval($constructorId)){
+		return match(intval($constructorId)){
 			0xbc799737 , 0x997275b5 , 0x3fedd339 => (object) ['bool'=>$this->readBool(...)],
 			0x1cb5c415 => (object) ['vector'=>$this->readVector(...)],
 			default => All::getConstructor($constructorId)->response($this)
 		};
-		return $response;
 	}
 	public function read(int $length = PHP_INT_MAX) : mixed {
 		$read = substr($this->data,0x0,$length);
@@ -152,8 +149,7 @@ final class Binary implements Stringable {
 	}
 	public function writeBool(bool $boolean,bool $redo = false) : self {
 		if($redo) $this->redo();
-		$constructor = $boolean ? new \Tak\Liveproto\Tl\Types\Other\BoolTrue : new \Tak\Liveproto\Tl\Types\Other\BoolFalse;
-		return $constructor->write($this);
+		return $this->writeInt($boolean ? 0x997275b5 : 0xbc799737);
 	}
 	public function writeVector(array $vectors,string $type,bool $redo = false) : self {
 		if($redo) $this->redo();

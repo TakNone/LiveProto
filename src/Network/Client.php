@@ -75,7 +75,7 @@ final class Client extends Caller implements Stringable {
 			$this->load->api_hash = $settings->getApiHash();
 		endif;
 		$this->mutex = new Mutex;
-		$this->dcOptions = array(new \Tak\Liveproto\Tl\Types\Other\DcOption(['id'=>$this->load->dc,'ip_address'=>$this->load->ip,'port'=>$this->load->port,'client'=>$this,'media_only'=>isset($this->load->media_only),'expires_at'=>$this->load->expires_at]));
+		$this->dcOptions = array(new \Tak\Liveproto\Tl\Types\Other\DcOption(['id'=>$this->load->dc,'ip_address'=>$this->load->ip,'port'=>$this->load->port,'client'=>$this,'media_only'=>boolval($this->load->media_only),'expires_at'=>$this->load->expires_at]));
 		$proxy = $this->settings->getProxy();
 		$this->mtproxy = (is_null($proxy) === false and strtoupper($proxy['type']) === 'MTPROXY') ? $this->inputClientProxy(address : parse_url($proxy['address'],PHP_URL_HOST),port : parse_url($proxy['address'],PHP_URL_PORT)) : null;
 	}
@@ -84,12 +84,12 @@ final class Client extends Caller implements Stringable {
 			$this->disconnect();
 		endif;
 		Logging::log('Client','Connect to IP : '.$this->load->ip);
-		$this->transport = new TcpTransport($this->load->ip,$this->load->port,$this->load->dc,$this->settings->protocol,$this->settings->proxy,$this->session->testmode,isset($this->load->media_only));
+		$this->transport = new TcpTransport($this->load->ip,$this->load->port,$this->load->dc,$this->settings->protocol,$this->settings->proxy,$this->session->testmode,boolval($this->load->media_only));
 		if($this->load->auth_key instanceof \stdClass or $reset):
 			$expires_in = intval($this->load->expires_at - time());
 			$expires_in = intval($expires_in > 0 ? $expires_in : 0);
 			$connect = new Handshake($this->transport,$this->session);
-			list($this->load->auth_key,$this->load->time_offset,$this->load->salt,$this->load->salt_valid_until) = $connect->authentication($this->load->dc,$this->session->testmode,isset($this->load->media_only),$expires_in);
+			list($this->load->auth_key,$this->load->time_offset,$this->load->salt,$this->load->salt_valid_until) = $connect->authentication($this->load->dc,$this->session->testmode,boolval($this->load->media_only),$expires_in);
 		endif;
 		$this->sender = new Sender($this->transport,$this->session,$this->handler,$this->transport->protocol instanceof \Tak\Liveproto\Network\Protocols\Http ? MTProtoKeepAlive::HTTP_LONG_POLL : ($origin ? MTProtoKeepAlive::PING_PONG : MTProtoKeepAlive::NONE));
 		$this->connected = true;
@@ -106,7 +106,7 @@ final class Client extends Caller implements Stringable {
 	}
 	public function setDC(string $ip,int $port,int $id) : void {
 		list($this->load->ip,$this->load->port,$this->load->dc) = func_get_args();
-		$this->dcOptions = array(new \Tak\Liveproto\Tl\Types\Other\DcOption(['id'=>$id,'ip_address'=>$ip,'port'=>$port,'client'=>$this,'media_only'=>isset($this->load->media_only),'expires_at'=>$this->load->expires_at]));
+		$this->dcOptions = array(new \Tak\Liveproto\Tl\Types\Other\DcOption(['id'=>$id,'ip_address'=>$ip,'port'=>$port,'client'=>$this,'media_only'=>boolval($this->load->media_only),'expires_at'=>$this->load->expires_at]));
 	}
 	public function changeDC(int $dc_id) : void {
 		Logging::log('Client','Try change dc ...');

@@ -16,6 +16,7 @@ use PDO;
 
 final class SQLite implements AbstractDB , AbstractPeers {
 	protected object $connection;
+	private array $columns = array();
 
 	public function __construct(string $path){
 		$this->connection = new PDO('sqlite:'.$path);
@@ -41,6 +42,7 @@ final class SQLite implements AbstractDB , AbstractPeers {
 		try {
 			if($this->exists($table,$key) === false):
 				$this->connection->exec('ALTER TABLE '.$table.' ADD COLUMN '.$key.chr(32).$type);
+				unset($this->columns[$table]);
 			endif;
 			$this->connection->prepare('UPDATE '.$table.' SET '.$key.' = :new')->execute(['new'=>$value]);
 		} catch(\Throwable $error){
@@ -61,21 +63,20 @@ final class SQLite implements AbstractDB , AbstractPeers {
 		$this->connection->exec('UPDATE '.$table.' SET `'.$key.'` = NULL');
 	}
 	public function exists(string $table,string $key) : bool {
-		$columnsStmt = $this->connection->prepare('PRAGMA table_info('.$table.')');
-		$columnsStmt->execute();
-		$columns = $columnsStmt->fetchAll();
-		$fields = array_column($columns,'name');
-		return in_array($key,$fields);
+		return boolval(array_key_exists($key,$this->columns($table)));
+	}
+	private function columns(string $table) : array {
+		if(isset($this->columns[$table]) === false):
+			$stmt = $this->connection->query('PRAGMA table_info('.$table.')');
+			$this->columns[$table] = array_column($stmt->fetchAll(),'type','name');
+		endif;
+		return $this->columns[$table];
 	}
 	public function initPeer(string $table) : bool {
 		if($this->connection->query('SELECT name FROM sqlite_master WHERE type = \'table\' AND name = '.chr(39).$table.chr(39))->fetch()):
 			return false;
 		else:
-			$this->connection->exec(
-				'CREATE TABLE IF NOT EXISTS '.$table.' (
-				`id` BIGINT PRIMARY KEY
-				)'
-			);
+			$this->connection->exec('CREATE TABLE IF NOT EXISTS '.$table.' (`id` BIGINT PRIMARY KEY)');
 			return true;
 		endif;
 	}
@@ -84,14 +85,11 @@ final class SQLite implements AbstractDB , AbstractPeers {
 		$lock = $mutex->acquire();
 		try {
 			$keys = array_keys($value);
-			$columnsStmt = $this->connection->prepare('PRAGMA table_info('.$table.')');
-			$columnsStmt->execute();
-			$columns = $columnsStmt->fetchAll();
-			$fields = array_column($columns,'name');
-			foreach($value as $k => $v):
-				if(in_array($k,$fields) === false):
-					$type = Tools::inferType($v);
-					$this->connection->exec('ALTER TABLE '.$table.' ADD COLUMN `'.$k.'` '.$type);
+			foreach($value as $key => $val):
+				if($this->exists($table,$key) === false):
+					$type = Tools::inferType($val);
+					$this->connection->exec('ALTER TABLE '.$table.' ADD COLUMN `'.$key.'` '.$type);
+					unset($this->columns[$table]);
 				endif;
 			endforeach;
 			$this->connection->prepare(
@@ -123,12 +121,9 @@ final class SQLite implements AbstractDB , AbstractPeers {
 		$this->connection->prepare('DELETE FROM '.$table.' WHERE '.$key.' = :value')->execute(['value'=>$value]);
 	}
 	private function castTypes(string $table,array $datas) : array {
-		$stmt = $this->connection->query('PRAGMA table_info('.$table.')');
-		while($column = $stmt->fetch()){
-			$field = strval($column['name'] ?? null);
-			$type = strval($column['type'] ?? null);
+		foreach($this->columns($table) as $field => $type){
 			if(array_key_exists($field,$datas)){
-				$datas[$field] = Tools::specifyType($type,$datas[$field]);
+				$datas[$field] = Tools::specifyType(strval($type),$datas[$field]);
 			}
 		}
 		return $datas;

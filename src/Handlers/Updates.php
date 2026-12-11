@@ -109,16 +109,19 @@ final class Updates {
 		};
 		$this->addEventHandler($checker,$unique,array(new Filter\Update(...$updates)));
 		$deferredCancellation = new DeferredCancellation();
-		return new class($updates,$checker,$deferredFuture,$deferredCancellation,$timeout) extends Instance {
-			public function __construct(array $updates,protected Closure $checker,public object $deferredFuture,public object $deferredCancellation,protected float $timeout){
+		return new class($updates,$this,$checker,$unique,$deferredFuture,$deferredCancellation,$timeout) extends Instance {
+			public function __construct(array $updates,protected Updates $handler,protected Closure $checker,protected string $unique,public object $deferredFuture,public object $deferredCancellation,protected float $timeout){
 				parent::__construct(['updates'=>$updates,'timeout'=>$timeout]);
 			}
 			public function await() : mixed {
 				$future = $this->deferredFuture->getFuture();
-				if($this->timeout > 0):
-					Loop::unreference(Loop::delay($this->timeout,fn(string $id) : null => $this->cancel(new \Error('Operation timed out'))));
-				endif;
-				$update = $future->await($this->deferredCancellation);
+				$timer = $this->timeout > 0 ? Loop::unreference(Loop::delay($this->timeout,fn(string $id) : null => $this->cancel(new \Error('Operation timed out')))) : null;
+				try {
+					$update = $future->await($this->deferredCancellation);
+				} finally {
+					is_null($timer) || Loop::cancel($timer);
+					$this->handler->removeEventHandler($this->checker,$this->unique);
+				}
 				return $update;
 			}
 			public function cancel(? Throwable $previous = null) : void {

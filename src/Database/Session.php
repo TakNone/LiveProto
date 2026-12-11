@@ -39,6 +39,7 @@ final class Session {
 		['ip'=>'149.154.175.117','ipv6'=>'2001:b28:f23d:f003:0000:0000:0000:000e','port'=>80,'dc'=>3]
 	);
 	private string $mode;
+	private array $saved = array();
 
 	public function __construct(public readonly string | null $name,? string $mode,public readonly Settings $settings){
 		$this->mode = strtolower(strval($mode));
@@ -165,11 +166,11 @@ final class Session {
 					}
 					break;
 				case 'sqlite':
-					$data = Tools::marshal($this->content->toArray());
+					$data = $this->changes();
 					array_walk($data,fn(mixed $value,string $key) : mixed => $this->sqlite->set($this->name,$key,$value,Tools::inferType($value)));
 					break;
 				case 'mysql':
-					$data = Tools::marshal($this->content->toArray());
+					$data = $this->changes();
 					array_walk($data,fn(mixed $value,string $key) : mixed => $this->mysql->set($this->name,$key,$value,Tools::inferType($value)));
 					break;
 				case 'text':
@@ -184,6 +185,12 @@ final class Session {
 			endswitch;
 		endif;
 	}
+	private function changes() : array {
+		$data = Tools::marshal($this->content->toArray());
+		$changes = array_filter($data,fn(mixed $value,string $key) : bool => array_key_exists($key,$this->saved) === false or $this->saved[$key] !== $value,ARRAY_FILTER_USE_BOTH);
+		$this->saved = $data;
+		return $changes;
+	}
 	public function reset(? int $id = null) : void {
 		$this->content['id'] = is_null($id) ? Helper::generateRandomLong() : $id;
 		$this->content['sequence'] = 0;
@@ -196,7 +203,7 @@ final class Session {
 	public function updateTimeOffset(int $msgId) : void {
 		$old = $this->content['time_offset'];
 		$sec = intval($msgId >> 32);
-		$this->content['time_offset'] = $sec - time();
+		$new = $this->content['time_offset'] = $sec - time();
 		if($new !== $old):
 			$this->content['last_msg_id'] = 0;
 		endif;
@@ -248,6 +255,7 @@ final class Session {
 		);
 	}
 	public function __clone() : void {
+		$this->saved = array();
 		$this->content = clone $this->content;
 		$this->reset(id : 0);
 	}

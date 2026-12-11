@@ -59,13 +59,11 @@ final class Socks4SocketConnector {
 		endif;
 		$socket->write($payload);
 		$read = function(int $length) use($socket,$timeout) : string {
-			assert($length > 0);
 			$buffer = strval(null);
 			do {
 				$limit = $length - strlen($buffer);
-				assert($limit > 0);
 				$chunk = $socket->read($limit,$timeout);
-				if($chunk === null):
+				if(is_string($chunk) === false or strlen($chunk) === 0):
 					throw new \RuntimeException('The socket was closed before the tunnel could be established');
 				endif;
 				$buffer .= $chunk;

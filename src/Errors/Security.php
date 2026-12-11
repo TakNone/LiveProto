@@ -13,7 +13,7 @@ final class Security extends Exception {
 		g > 1 , g_a > 1 , g_b > 1
 		g < dh_prime ( p ) - 1 , g_a < dh_prime ( p ) - 1 , g_b < dh_prime ( p ) - 1
 		*/
-		if(gmp_cmp($g,1) < 1 || gmp_cmp($g,gmp_sub($p,1)) > 0):
+		if(gmp_cmp($g,1) < 1 || gmp_cmp($g,gmp_sub($p,1)) >= 0):
 			throw new Security('The g a / g b is invalid !');
 		endif;
 		/*
