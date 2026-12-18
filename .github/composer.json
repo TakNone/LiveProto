@@ -1,6 +1,6 @@
 {
     "require": {
-        "taknone/liveproto": "^1.0.0"
+        "taknone/liveproto": "^2.0.0"
     },
     "config": {
         "allow-plugins": {
