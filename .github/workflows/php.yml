@@ -138,6 +138,8 @@ jobs:
       - name: Build & Push Docker
         uses: docker/build-push-action@v6.18.0
         with:
+          context: .
+          file: ./Dockerfile
           push: true
           tags: |
             docker.io/${{ secrets.DOCKERHUB_USERNAME }}/liveproto:latest
