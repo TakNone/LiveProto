@@ -14,6 +14,8 @@ use Tak\Liveproto\Enums\Authentication;
 
 use Tak\Liveproto\Attributes\Type;
 
+use Tak\Liveproto\Utils\Instance;
+
 use Tak\Attributes\Common\Vector;
 
 use Tak\Attributes\Common\Is;
@@ -26,7 +28,7 @@ trait Auth {
 					return $this->resend_code();
 				endif;
 				$this->load->phonecodehash = $result->phone_code_hash;
-				if($result->type instanceof \Tak\Liveproto\Tl\Types\Auth\SentCodeTypeSetUpEmailRequired):
+				if(Instance::is($result->type,'auth.sentCodeTypeSetUpEmailRequired')):
 					$this->load->step = Authentication::NEED_EMAIL;
 				else:
 					$this->load->step = Authentication::NEED_CODE;
@@ -37,6 +39,8 @@ trait Auth {
 				return $result;
 			case 'auth.sentCodePaymentRequired':
 				$this->load->step = Authentication::NEED_CODE_PAYMENT_REQUIRED;
+				return $result;
+			default:
 				return $result;
 		endswitch;
 	}
@@ -71,9 +75,9 @@ trait Auth {
 		if(is_null($code) === false):
 			try {
 				$result = $this->auth->signIn(phone_code : strval($code),email_verification : $email,phone_number : $this->load->phonenumber,phone_code_hash : $this->load->phonecodehash);
-				if($result instanceof \Tak\Liveproto\Tl\Types\Auth\Authorization):
+				if(Instance::is($result,'auth.authorization')):
 					$this->load->step = Authentication::LOGIN;
-				elseif($result instanceof \Tak\Liveproto\Tl\Types\Auth\AuthorizationSignUpRequired):
+				elseif(Instance::is($result,'auth.authorizationSignUpRequired')):
 					$this->load->step = Authentication::NEED_SIGNUP;
 				endif;
 			} catch(\Throwable $error){
@@ -93,7 +97,7 @@ trait Auth {
 			try {
 				$result = $this->auth->importBotAuthorization(bot_auth_token : $bot_token,api_id : $this->load->api_id,api_hash : $this->load->api_hash,flags : 0);
 				$this->load->step = Authentication::LOGIN;
-			} catch(\Throwable $error){
+			} catch(RpcError $error){
 				if($error->getCode() == 303):
 					$this->changeDC($error->getValue());
 					$result = $this->sign_in(bot_token : $bot_token);
@@ -105,7 +109,7 @@ trait Auth {
 			try {
 				$result = $this->auth->importWebTokenAuthorization(web_auth_token : $web_token,api_id : $this->load->api_id,api_hash : $this->load->api_hash);
 				$this->load->step = Authentication::LOGIN;
-			} catch(\Throwable $error){
+			} catch(RpcError $error){
 				if($error->getCode() == 303):
 					$this->changeDC($error->getValue());
 					$result = $this->sign_in(web_token : $web_token);
@@ -130,7 +134,7 @@ trait Auth {
 		endif;
 		return $result;
 	}
-	public function reset_login_email() : bool {
+	public function reset_login_email() : object {
 		$result = $this->auth->resetLoginEmail(phone_number : $this->load->phonenumber,phone_code_hash : $this->load->phonecodehash);
 		return $this->apply_sent_code($result);
 	}
@@ -171,11 +175,11 @@ trait Auth {
 	protected function wait_token(#[Vector(new Is('int'))] array $except_ids = array(),int $timeout = 30) : void {
 		$this->fetchUpdate(updates : array('updateLoginToken'),timeout : $timeout)->await();
 		$loginToken = $this->auth->exportLoginToken(except_ids : $except_ids,api_id : $this->load->api_id,api_hash : $this->load->api_hash);
-		if($loginToken instanceof \Tak\Liveproto\Tl\Types\Auth\LoginTokenMigrateTo):
+		if(Instance::is($loginToken,'auth.loginTokenMigrateTo')):
 			$this->changeDC($loginToken->dc_id);
 			$loginToken = $this->auth->importLoginToken(token : $loginToken->token);
 		endif;
-		if($loginToken instanceof \Tak\Liveproto\Tl\Types\Auth\LoginTokenSuccess):
+		if(Instance::is($loginToken,'auth.loginTokenSuccess')):
 			$this->load->step = Authentication::LOGIN;
 		endif;
 	}

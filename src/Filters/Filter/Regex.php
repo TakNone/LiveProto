@@ -6,6 +6,8 @@ namespace Tak\Liveproto\Filters\Filter;
 
 use Tak\Liveproto\Filters\Filter;
 
+use Tak\Liveproto\Utils\Instance;
+
 final class Regex extends Filter {
 	public function __construct(string ...$patterns){
 		$this->items = $patterns;
@@ -13,39 +15,39 @@ final class Regex extends Filter {
 	public function apply(object $update) : array | false {
 		$update->regex = new \stdClass;
 		$update->regex->patterns = $this->items;
-		if($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateBotInlineSend):
+		if(Instance::is($update,'updateBotInlineSend')):
 			if($update->regex->matched = $this->match($update->query)):
 				return $update->regex->matched;
 			endif;
-		elseif($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateBotInlineQuery):
+		elseif(Instance::is($update,'updateBotInlineQuery')):
 			if($update->regex->matched = $this->match($update->query)):
 				return $update->regex->matched;
 			endif;
-		elseif($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateBotCallbackQuery):
+		elseif(Instance::is($update,'updateBotCallbackQuery')):
 			if($update->data and $update->regex->matched = $this->match($update->data)):
 				return $update->regex->matched;
 			endif;
-		elseif($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateInlineBotCallbackQuery):
+		elseif(Instance::is($update,'updateInlineBotCallbackQuery')):
 			if($update->data and $update->regex->matched = $this->match($update->data)):
 				return $update->regex->matched;
 			endif;
-		elseif($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateBusinessBotCallbackQuery):
+		elseif(Instance::is($update,'updateBusinessBotCallbackQuery')):
 			if($update->data and $update->regex->matched = $this->match($update->data)):
 				return $update->regex->matched;
 			endif;
-		elseif($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateDraftMessage):
+		elseif(Instance::is($update,'updateDraftMessage')):
 			if($update->draft->message and $update->regex->matched = $this->match($update->draft->message)):
 				return $update->regex->matched;
 			endif;
-		elseif($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateStory):
+		elseif(Instance::is($update,'updateStory')):
 			if($update->story->caption and $update->regex->matched = $this->match($update->story->caption)):
 				return $update->regex->matched;
 			endif;
-		elseif($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateBotPrecheckoutQuery):
+		elseif(Instance::is($update,'updateBotPrecheckoutQuery')):
 			if($update->regex->matched = $this->match($update->payload)):
 				return $update->regex->matched;
 			endif;
-		elseif(isset($update->message) and $update->message instanceof \Tak\Liveproto\Tl\Types\Other\Message):
+		elseif(isset($update->message) and Instance::is($update->message,'message')):
 			if($update->regex->matched = $this->match($update->message->message)):
 				return $update->regex->matched;
 			endif;

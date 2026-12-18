@@ -58,7 +58,7 @@ abstract class Helper {
 	static public function hashGeneration(int $hash = 0,array $ids = array()) : int {
 		foreach($ids as $id):
 			if(is_string($id)):
-				$id = self::unpack('P',substr(md5($id,true),0,8),Endianness::BIG);
+				$id = self::unpack('P',substr(md5($id,true),0,8),0,Endianness::BIG);
 			else:
 				$id = intval($id);
 			endif;

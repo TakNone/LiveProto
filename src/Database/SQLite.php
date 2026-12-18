@@ -12,27 +12,23 @@ use Tak\Asyncio\Loop;
 
 use Tak\Asyncio\Sync\Mutex;
 
-use PDO;
+use Tak\Asyncio\Database\Config;
+
+use function Tak\Asyncio\Database\connect;
 
 final class SQLite implements AbstractDB , AbstractPeers {
 	protected object $connection;
 	private array $columns = array();
 
 	public function __construct(string $path){
-		$this->connection = new PDO('sqlite:'.$path);
-		$this->connection->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
-		$this->connection->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE,PDO::FETCH_ASSOC);
+		$this->connection = connect(new Config(driver : 'sqlite',database : $path));
 	}
 	public function init(string $table) : bool {
-		if($this->connection->query('SELECT name FROM sqlite_master WHERE type = \'table\' AND name = '.chr(39).$table.chr(39))->fetch()):
+		if($this->connection->query('SELECT name FROM sqlite_master WHERE type = \'table\' AND name = '.chr(39).$table.chr(39))->first()):
 			return false;
 		else:
-			$this->connection->exec(
-				'CREATE TABLE IF NOT EXISTS '.$table.' (
-				`id` BIGINT NOT NULL DEFAULT 0
-				)'
-			);
-			$this->connection->prepare('INSERT OR IGNORE INTO '.$table.' (`id`) VALUES (:id)')->execute(['id'=>0]);
+			$this->connection->query('CREATE TABLE IF NOT EXISTS '.$table.' (`id` BIGINT NOT NULL DEFAULT 0)');
+			$this->connection->query('INSERT OR IGNORE INTO '.$table.' (`id`) VALUES (:id)',['id'=>0]);
 			return true;
 		endif;
 	}
@@ -41,10 +37,10 @@ final class SQLite implements AbstractDB , AbstractPeers {
 		$lock = $mutex->acquire();
 		try {
 			if($this->exists($table,$key) === false):
-				$this->connection->exec('ALTER TABLE '.$table.' ADD COLUMN '.$key.chr(32).$type);
+				$this->connection->query('ALTER TABLE '.$table.' ADD COLUMN '.$key.chr(32).$type);
 				unset($this->columns[$table]);
 			endif;
-			$this->connection->prepare('UPDATE '.$table.' SET '.$key.' = :new')->execute(['new'=>$value]);
+			$this->connection->query('UPDATE '.$table.' SET '.$key.' = :new',['new'=>$value]);
 		} catch(\Throwable $error){
 			Logging::log('SQLite',$error->getMessage(),E_WARNING);
 		} finally {
@@ -52,31 +48,29 @@ final class SQLite implements AbstractDB , AbstractPeers {
 		}
 	}
 	public function get(string $table) : array | null {
-		$stmt = $this->connection->query('SELECT * FROM '.$table.' LIMIT 1');
-		if($datas = $stmt->fetch()){
+		if($datas = $this->connection->query('SELECT * FROM '.$table.' LIMIT 1')->first()){
 			return $this->castTypes($table,$datas);
 		} else {
 			return null;
 		}
 	}
 	public function delete(string $table,string $key) : void {
-		$this->connection->exec('UPDATE '.$table.' SET `'.$key.'` = NULL');
+		$this->connection->query('UPDATE '.$table.' SET `'.$key.'` = NULL');
 	}
 	public function exists(string $table,string $key) : bool {
 		return boolval(array_key_exists($key,$this->columns($table)));
 	}
 	private function columns(string $table) : array {
 		if(isset($this->columns[$table]) === false):
-			$stmt = $this->connection->query('PRAGMA table_info('.$table.')');
-			$this->columns[$table] = array_column($stmt->fetchAll(),'type','name');
+			$this->columns[$table] = array_column($this->connection->query('PRAGMA table_info('.$table.')')->all(),'type','name');
 		endif;
 		return $this->columns[$table];
 	}
 	public function initPeer(string $table) : bool {
-		if($this->connection->query('SELECT name FROM sqlite_master WHERE type = \'table\' AND name = '.chr(39).$table.chr(39))->fetch()):
+		if($this->connection->query('SELECT name FROM sqlite_master WHERE type = \'table\' AND name = '.chr(39).$table.chr(39))->first()):
 			return false;
 		else:
-			$this->connection->exec('CREATE TABLE IF NOT EXISTS '.$table.' (`id` BIGINT PRIMARY KEY)');
+			$this->connection->query('CREATE TABLE IF NOT EXISTS '.$table.' (`id` BIGINT PRIMARY KEY)');
 			return true;
 		endif;
 	}
@@ -88,11 +82,11 @@ final class SQLite implements AbstractDB , AbstractPeers {
 			foreach($value as $key => $val):
 				if($this->exists($table,$key) === false):
 					$type = Tools::inferType($val);
-					$this->connection->exec('ALTER TABLE '.$table.' ADD COLUMN `'.$key.'` '.$type);
+					$this->connection->query('ALTER TABLE '.$table.' ADD COLUMN `'.$key.'` '.$type);
 					unset($this->columns[$table]);
 				endif;
 			endforeach;
-			$this->connection->prepare(
+			$this->connection->query(
 				implode(chr(32),array(
 					'INSERT INTO '.$table,
 					'(`'.implode(chr(96).chr(44).chr(96),$keys).'`)',
@@ -100,8 +94,9 @@ final class SQLite implements AbstractDB , AbstractPeers {
 					'('.chr(58).implode(chr(44).chr(58),$keys).')',
 					'ON CONFLICT(`id`) DO UPDATE SET',
 					implode(chr(44),array_map(fn(string $key) : string => strval($key.' = excluded.'.$key),$keys))
-				))
-			)->execute($value);
+				)),
+				$value
+			);
 		} catch(\Throwable $error){
 			Logging::log('SQLite',$error->getMessage(),E_WARNING);
 		} finally {
@@ -109,16 +104,14 @@ final class SQLite implements AbstractDB , AbstractPeers {
 		}
 	}
 	public function getPeer(string $table,string $key,mixed $value) : array | null {
-		$stmt = $this->connection->prepare('SELECT * FROM '.$table.' WHERE '.$key.' = :value');
-		$stmt->execute(['value'=>$value]);
-		if($datas = $stmt->fetch()){
+		if($datas = $this->connection->query('SELECT * FROM '.$table.' WHERE '.$key.' = :value',['value'=>$value])->first()){
 			return $this->castTypes($table,$datas);
 		} else {
 			return null;
 		}
 	}
 	public function deletePeer(string $table,string $key,mixed $value) : void {
-		$this->connection->prepare('DELETE FROM '.$table.' WHERE '.$key.' = :value')->execute(['value'=>$value]);
+		$this->connection->query('DELETE FROM '.$table.' WHERE '.$key.' = :value',['value'=>$value]);
 	}
 	private function castTypes(string $table,array $datas) : array {
 		foreach($this->columns($table) as $field => $type){

@@ -25,20 +25,20 @@ class MTRequest implements Stringable {
 	public ? Binary $binary = null;
 	private ? DeferredFuture $deferred = null;
 
-	public function __construct(string | Instance | Binary $tl,public ? int $messageId = null,public mixed $identifier = null,public ? int $sequence = null,public bool $contentRelated = true,public bool $keepOldSalt = false,public float $timeout = 0,public ? object $cancellation = null){
+	public function __construct(string | Instance | Binary $tl,public ? int $messageId = null,public mixed $identifier = null,public ? int $sequence = null,public bool $contentRelated = true,public bool $keepOldSalt = false,public float $timeout = 0,public ? object $cancellation = null,public bool $resend = true){
 		if(is_string($tl)):
-			list($what,$space,$name) = array_pad(array_map(ucfirst(...),explode(chr(46),$tl,3)),-3,null);
-			if(in_array($space,['Functions','Types','Cores'])):
+			list($what,$space,$name) = array_pad(array_map(strtolower(...),explode(chr(46),$tl,3)),-3,null);
+			if(in_array($space,['functions','types'])):
 				$what = $space;
 				$space = null;
 			endif;
-			$space = is_null($space) ? 'Other' : $space;
-			$whats = is_null($what) ? ['Functions','Types','Cores'] : array($what);
-			foreach($whats as $what):
-				if($tl = $this->createObject('Tak\\Liveproto\\Tl\\'.$what.'\\'.$space.'\\'.$name)):
-					break;
-				endif;
-			endforeach;
+			$name = strval(is_null($space) ? $name : $space.chr(46).$name);
+			$descriptor = match($what){
+				'functions' => Schema::method($name),
+				'types' => Schema::constructor($name),
+				default => Schema::method($name) ?? Schema::constructor($name)
+			};
+			$tl = $descriptor?->create();
 		endif;
 		if($tl instanceof Binary):
 			$this->binary = $tl;
@@ -50,27 +50,24 @@ class MTRequest implements Stringable {
 	}
 	public function withParameters(mixed ...$arguments) : self {
 		if(is_null($this->tl) === false):
-			$this->tl = new $this->tl($arguments);
-			$this->binary = $this->tl->stream();
+			$this->tl = $this->tl->with($arguments);
+			$this->getBinary(true);
 			return $this;
 		else:
 			throw new \InvalidArgumentException('This request does not assign a new parameter');
 		endif;
 	}
 	public function getBinary(bool $renew = false) : Binary {
-		$this->binary = ($renew || is_null($this->binary)) ? $this->tl->stream() : $this->binary;
+		$this->binary = ($renew || is_null($this->binary)) ? $this->tl->write(new Binary(true)) : $this->binary;
 		return $this->binary;
 	}
 	public function getConstructor() : Instance {
 		$constructorId = $this->getBinary()->readInt();
 		$this->getBinary()->undo();
-		return All::getConstructor($constructorId);
+		return Schema::id($constructorId)->create();
 	}
 	public function hash() : string {
 		return md5(spl_object_hash($this->getBinary()));
-	}
-	public function createObject(string $class) : object | false {
-		return class_exists($class) ? new $class : false;
 	}
 	public function toMessage(int $msg_id,int $seqno) : string {
 		# message msg_id:long seqno:int bytes:int body:Object = Message; #

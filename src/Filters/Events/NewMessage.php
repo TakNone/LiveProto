@@ -8,12 +8,14 @@ use Tak\Liveproto\Filters\Filter;
 
 use Tak\Liveproto\Handlers\Events;
 
+use Tak\Liveproto\Utils\Instance;
+
 final class NewMessage extends Filter {
 	public function __construct(Filter ...$filters){
 		$this->items = $filters;
 	}
 	public function apply(object $update) : object | false {
-		if($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateNewMessage or $update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateNewChannelMessage or $update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateBotNewBusinessMessage or $update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateQuickReplyMessage):
+		if(Instance::is($update,'updateNewMessage','updateNewChannelMessage','updateBotNewBusinessMessage','updateQuickReplyMessage')):
 			$messages = new Messages(...$this->items);
 			return $messages->apply($update);
 		else:

@@ -8,12 +8,14 @@ use Tak\Liveproto\Filters\Filter;
 
 use Tak\Liveproto\Handlers\Events;
 
+use Tak\Liveproto\Utils\Instance;
+
 final class ChosenInlineResult extends Filter {
 	public function __construct(Filter ...$filters){
 		$this->items = $filters;
 	}
 	public function apply(object $update) : object | false {
-		if($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateBotInlineSend):
+		if(Instance::is($update,'updateBotInlineSend')):
 			$applies = array_map(static fn(Filter $filter) : mixed => $filter->apply($update),$this->items);
 			$event = Events::copy($update);
 			$event->addBoundMethods = $this->boundMethods(...);

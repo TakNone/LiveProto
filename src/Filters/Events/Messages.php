@@ -8,14 +8,14 @@ use Tak\Liveproto\Filters\Filter;
 
 use Tak\Liveproto\Handlers\Events;
 
-use Tak\Liveproto\Utils\StringTools;
+use Tak\Liveproto\Utils\Instance;
 
 final class Messages extends Filter {
 	public function __construct(Filter ...$filters){
 		$this->items = $filters;
 	}
 	public function apply(object $update) : object | false {
-		if(isset($update->message) and $update->message instanceof \Tak\Liveproto\Tl\Types\Other\Message):
+		if(isset($update->message) and Instance::is($update->message,'message')):
 			$applies = array_map(static fn(Filter $filter) : mixed => $filter->apply($update),$this->items);
 			$event = Events::copy($update);
 			$event->addBoundMethods = $this->boundMethods(...);
@@ -36,11 +36,11 @@ final class Messages extends Filter {
 			}
 		};
 		$event->getReply = function() use($event) : object | false {
-			if($event->message->reply_to instanceof \Tak\Liveproto\Tl\Types\Other\MessageReplyHeader):
-				$messages = ($event->message->peer_id instanceof \Tak\Liveproto\Tl\Types\Other\PeerUser ? $event->getClient()->messages->getMessages(array($event->getClient()->inputMessageID($event->message->reply_to->reply_to_msg_id))) : $event->getClient()->channels->getMessages($event->getPeer(),array($event->getClient()->inputMessageID($event->message->reply_to->reply_to_msg_id))));
+			if(Instance::is($event->message->reply_to,'messageReplyHeader')):
+				$messages = (Instance::is($event->message->peer_id,'peerUser') ? $event->getClient()->messages->getMessages(array($event->getClient()->inputMessageID($event->message->reply_to->reply_to_msg_id))) : $event->getClient()->channels->getMessages($event->getPeer(),array($event->getClient()->inputMessageID($event->message->reply_to->reply_to_msg_id))));
 				# messages.messagesNotModified#74535f21 count:int = messages.Messages; #
 				return isset($messages->messages) ? end($messages->messages) : $event;
-			elseif($event->message->reply_to instanceof \Tak\Liveproto\Tl\Types\Other\MessageReplyStoryHeader):
+			elseif(Instance::is($event->message->reply_to,'messageReplyStoryHeader')):
 				$stories = $event->getClient()->stories->getStoriesByID($event->get_input_peer($event->message->reply_to->user_id),array($event->message->reply_to->story_id));
 				return end($stories->stories);
 			else:
@@ -85,7 +85,7 @@ final class Messages extends Filter {
 			endif;
 		};
 		$event->delete = function(? true $revoke = null) use($event) : object {
-			return $event->message->peer_id instanceof \Tak\Liveproto\Tl\Types\Other\PeerUser ? $event->getClient()->messages->deleteMessages(array($event->message->id),$revoke,businessConnectionId : isset($event->connection_id) ? $event->connection_id : null) : $event->getClient()->channels->deleteMessages($event->getPeer(),array($event->message->id));
+			return Instance::is($event->message->peer_id,'peerUser') ? $event->getClient()->messages->deleteMessages(array($event->message->id),$revoke,businessConnectionId : isset($event->connection_id) ? $event->connection_id : null) : $event->getClient()->channels->deleteMessages($event->getPeer(),array($event->message->id));
 		};
 		$event->reaction = function(string | int | array | null $reaction,mixed ...$args) use($event) : object {
 			$peer = $event->getPeer();

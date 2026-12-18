@@ -4,8 +4,6 @@ declare(strict_types = 1);
 
 namespace Tak\Liveproto\Utils;
 
-use Tak\Liveproto\Parser\Tl;
-
 use Stringable;
 
 use JsonSerializable;
@@ -57,28 +55,11 @@ abstract class Instance implements Stringable , JsonSerializable , ArrayAccess {
 			throw new \Exception('The object does not have a request and response method !');
 		endif;
 	}
-	public function stream(bool $resolveKeys = false) : Binary {
-		if($resolveKeys):
-			$comments = Tl::parseDocComment($this);
-			$params = array_keys($comments['param']);
-			$arguments = array_intersect_key($this->sdtClass,array_flip(array_map(fn(string $param) : string => strtok($param,chr(36)),$params)));
-			return $this->request(...$arguments);
-		else:
-			return $this->request(...$this->sdtClass);
-		endif;
-	}
-	public function read() : string {
-		return $this->stream()->read();
-	}
-	public function write(Binary $writer) : Binary {
-		$writer->write($this->read());
-		return $writer;
-	}
 	public function __sleep() : array {
 		return array('sdtClass');
 	}
 	public function __debugInfo() : array {
-		return array_filter($this->sdtClass,fn(mixed $value) : bool => is_a($value,'\Closure') === false);
+		return array_filter($this->fields(),fn(mixed $value) : bool => is_a($value,'\Closure') === false);
 	}
 	static public function __set_state(array $arrays) : object {
 		return new static($arrays['sdtClass']);
@@ -103,10 +84,13 @@ abstract class Instance implements Stringable , JsonSerializable , ArrayAccess {
 	}
 	public function toArray() : array {
 		$class = ['_'=>$this->getClass()];
-		return array_merge($class,$this->sdtClass);
+		return array_merge($class,$this->fields());
 	}
 	public function jsonSerialize() : array {
 		return $this->toArray();
+	}
+	protected function fields() : array {
+		return $this->sdtClass;
 	}
 	public function getClass() : string {
 		$split = explode(chr(92),get_class($this));
@@ -114,15 +98,15 @@ abstract class Instance implements Stringable , JsonSerializable , ArrayAccess {
 		$space = lcfirst(array_pop($split));
 		return strval($space === 'other' ? $name : $space.chr(46).$name);
 	}
-	public function clone(string | object $object,bool $deep = false) : object {
-		$cloned = new $object($this->sdtClass);
-		if($cloned instanceof self):
-			$cloned = $cloned->setClient($this->getClient());
-			if($deep):
-				$cloned = $cloned->stream(true)->readObject();
-			endif;
-		endif;
-		return $cloned;
+	static public function is(mixed $object,string ...$classes) : bool {
+		return $object instanceof self and in_array($object->getClass(),$classes,true);
+	}
+	public function with(array $dictionary) : static {
+		return new static($dictionary);
+	}
+	public function clone(string | object $object) : object {
+		$cloned = $object instanceof self ? $object->with($this->fields()) : new $object($this->fields());
+		return $cloned instanceof self ? $cloned->setClient($this->getClient()) : $cloned;
 	}
 	public function setClient(object | null $client) : self {
 		if(is_null($client)):
@@ -137,7 +121,7 @@ abstract class Instance implements Stringable , JsonSerializable , ArrayAccess {
 	}
 	private function dumpTree(array $array = array(),int $depth = 0) : string {
 		$string = strval(null);
-		$array = empty($array) ? $this->sdtClass : $array;
+		$array = empty($array) ? $this->fields() : $array;
 		$newline = (Tools::isCli() ? chr(10) : (ob_get_level() > 0 ? PHP_EOL : '<br>'));
 		if($depth === 0) $string .= $newline.'┌';
 		foreach($array as $key => $value):

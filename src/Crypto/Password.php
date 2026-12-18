@@ -10,6 +10,8 @@ use Tak\Attributes\AttributesEngine;
 
 use Tak\Liveproto\Attributes\Type;
 
+use Tak\Liveproto\Tl\Schema;
+
 final class Password {
 	use AttributesEngine;
 
@@ -34,8 +36,7 @@ final class Password {
 		$s_a = gmp_powm($g_b,gmp_add($a,gmp_mul($u,$x)),$p);
 		$k_a = $this->h($this->str($s_a));
 		$m1 = $this->h($this->xor($this->h($this->str($algo->p)),$this->h($this->str($g))).$this->h($salt1).$this->h($salt2).$this->str($g_a).$this->str($request->srp_B).$k_a);
-		$method = new \Tak\Liveproto\Tl\Types\Other\InputCheckPasswordSRP;
-		return $method->request(srp_id : $request->srp_id,A : $this->str($g_a),M1 : $m1);
+		return Schema::create('inputCheckPasswordSRP')->request(srp_id : $request->srp_id,A : $this->str($g_a),M1 : $m1);
 	}
 	protected function digest(#[Type('account.Password')] object $request,string $password) : string {
 		$algo = $request->new_algo;

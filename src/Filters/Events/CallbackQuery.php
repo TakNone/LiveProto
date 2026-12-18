@@ -8,12 +8,14 @@ use Tak\Liveproto\Filters\Filter;
 
 use Tak\Liveproto\Handlers\Events;
 
+use Tak\Liveproto\Utils\Instance;
+
 final class CallbackQuery extends Filter {
 	public function __construct(Filter ...$filters){
 		$this->items = $filters;
 	}
 	public function apply(object $update) : object | false {
-		if($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateBotCallbackQuery or $update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateInlineBotCallbackQuery or $update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateBusinessBotCallbackQuery):
+		if(Instance::is($update,'updateBotCallbackQuery','updateInlineBotCallbackQuery','updateBusinessBotCallbackQuery')):
 			$applies = array_map(static fn(Filter $filter) : mixed => $filter->apply($update),$this->items);
 			$event = Events::copy($update);
 			$event->addBoundMethods = $this->boundMethods(...);
@@ -93,7 +95,7 @@ final class CallbackQuery extends Filter {
 		};
 		$event->delete = function(? true $revoke = null) use($event) : object {
 			if($event->class === 'updateBotCallbackQuery'):
-				return $event->peer instanceof \Tak\Liveproto\Tl\Types\Other\PeerUser ? $event->getClient()->messages->deleteMessages(array($event->msg_id),$revoke,businessConnectionId : isset($event->connection_id) ? $event->connection_id : null) : $event->getClient()->channels->deleteMessages($event->getPeer(),array($event->msg_id));
+				return Instance::is($event->peer,'peerUser') ? $event->getClient()->messages->deleteMessages(array($event->msg_id),$revoke,businessConnectionId : isset($event->connection_id) ? $event->connection_id : null) : $event->getClient()->channels->deleteMessages($event->getPeer(),array($event->msg_id));
 			elseif($event->class === 'updateInlineBotCallbackQuery' or $event->class === 'updateBusinessBotCallbackQuery'):
 				throw new \Exception('This method is not available for this update');
 			endif;

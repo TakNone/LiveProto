@@ -12,6 +12,8 @@ use Tak\Liveproto\Utils\Helper;
 
 use Tak\Liveproto\Utils\Tools;
 
+use Tak\Liveproto\Utils\Memory;
+
 use Tak\Asyncio\Sync\Mutex;
 
 use function Tak\Asyncio\File\isFile;
@@ -26,6 +28,9 @@ final class Session {
 	protected Content $content;
 	protected MySQL $mysql;
 	protected SQLite $sqlite;
+	protected PostgreSQL $postgresql;
+	protected MongoDB $mongodb;
+	protected Redis $redis;
 	private array $servers = array(
 		['ip'=>'149.154.175.50','ipv6'=>'2001:b28:f23d:f001:0000:0000:0000:000a','port'=>443,'dc'=>1],
 		['ip'=>'149.154.167.51','ipv6'=>'2001:67c:4e8:f002:0000:0000:0000:000a','port'=>443,'dc'=>2],
@@ -141,11 +146,67 @@ final class Session {
 						$this->content->save(true);
 					endif;
 					break;
+				case 'postgresql':
+					Tools::is_valid_postgresql_identifier_unicode($this->name) || throw new \InvalidArgumentException('resourceName : must start with a letter / _ and contain only Unicode letters / digits / _ / $ ( 1..55 bytes ) !');
+					if(empty($this->server)):
+						throw new \Exception('Server parameter for postgresql database is empty !');
+					elseif(empty($this->username)):
+						throw new \Exception('Username parameter for postgresql database is empty !');
+					elseif(empty($this->password)):
+						throw new \Exception('Password parameter for postgresql database is empty !');
+					elseif(empty($this->database)):
+						throw new \Exception('Database parameter for postgresql database is empty !');
+					else:
+						$this->postgresql = new PostgreSQL($this->server,$this->username,$this->password,$this->database);
+						if($this->postgresql->init($this->name)):
+							$content = $this->generate();
+						else:
+							$content = new Content(Tools::marshal($this->postgresql->get($this->name)),$this->savetime);
+						endif;
+						$this->content = $content->setSession($this);
+						$this->content->peers->init($this->postgresql);
+						$this->content->save(true);
+					endif;
+					break;
+				case 'mongodb':
+					Tools::is_valid_mongodb_identifier_unicode($this->name) || throw new \InvalidArgumentException('resourceName : must start with a letter / _ and contain only Unicode letters / digits / _ ( 1..64 chars ) !');
+					if(empty($this->server)):
+						throw new \Exception('Server parameter for mongodb database is empty !');
+					elseif(empty($this->database)):
+						throw new \Exception('Database parameter for mongodb database is empty !');
+					else:
+						$this->mongodb = new MongoDB($this->server,$this->username,$this->password,$this->database);
+						if($this->mongodb->init($this->name)):
+							$content = $this->generate();
+						else:
+							$content = new Content(Tools::marshal($this->mongodb->get($this->name)),$this->savetime);
+						endif;
+						$this->content = $content->setSession($this);
+						$this->content->peers->init($this->mongodb);
+						$this->content->save(true);
+					endif;
+					break;
+				case 'redis':
+					Tools::is_valid_redis_identifier_unicode($this->name) || throw new \InvalidArgumentException('resourceName : must contain only Unicode letters / digits / _ / $ ( 1..64 chars ) !');
+					if(empty($this->server)):
+						throw new \Exception('Server parameter for redis database is empty !');
+					else:
+						$this->redis = new Redis($this->server,$this->username,$this->password,$this->database);
+						if($this->redis->init($this->name)):
+							$content = $this->generate();
+						else:
+							$content = new Content(Tools::marshal($this->redis->get($this->name)),$this->savetime);
+						endif;
+						$this->content = $content->setSession($this);
+						$this->content->peers->init($this->redis);
+						$this->content->save(true);
+					endif;
+					break;
 				case 'text':
 					$this->content = unserialize(gzinflate(base64_decode($this->name)))->setSession($this);
 					break;
 				default:
-					throw new \InvalidArgumentException('The database mode is invalid ! It must be one of the modes of string , sqlite , mysql , text !');
+					throw new \InvalidArgumentException('The database mode is invalid ! It must be one of the modes of string , sqlite , mysql , postgresql , mongodb , redis , text !');
 			endswitch;
 		endif;
 		return $this->content;
@@ -173,6 +234,18 @@ final class Session {
 					$data = $this->changes();
 					array_walk($data,fn(mixed $value,string $key) : mixed => $this->mysql->set($this->name,$key,$value,Tools::inferType($value)));
 					break;
+				case 'postgresql':
+					$data = $this->changes();
+					array_walk($data,fn(mixed $value,string $key) : mixed => $this->postgresql->set($this->name,$key,$value,Tools::inferType($value)));
+					break;
+				case 'mongodb':
+					$data = $this->changes();
+					array_walk($data,fn(mixed $value,string $key) : mixed => $this->mongodb->set($this->name,$key,$value,Tools::inferType($value)));
+					break;
+				case 'redis':
+					$data = $this->changes();
+					array_walk($data,fn(mixed $value,string $key) : mixed => $this->redis->set($this->name,$key,$value,Tools::inferType($value)));
+					break;
 				case 'text':
 					/*
 					 * New information in the text session is not stored anywhere
@@ -181,7 +254,7 @@ final class Session {
 					 */
 					break;
 				default:
-					throw new \InvalidArgumentException('The database mode is invalid ! It must be one of the modes of string , sqlite , mysql , text !');
+					throw new \InvalidArgumentException('The database mode is invalid ! It must be one of the modes of string , sqlite , mysql , postgresql , mongodb , redis , text !');
 			endswitch;
 		endif;
 	}
@@ -195,7 +268,7 @@ final class Session {
 		$this->content['id'] = is_null($id) ? Helper::generateRandomLong() : $id;
 		$this->content['sequence'] = 0;
 		$this->content['last_msg_id'] = 0;
-		gc_collect_cycles();
+		Memory::cleanup();
 	}
 	public function getServerTime() : int {
 		return intval(time() + $this->content['time_offset']);

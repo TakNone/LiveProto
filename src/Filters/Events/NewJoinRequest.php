@@ -8,6 +8,8 @@ use Tak\Liveproto\Filters\Filter;
 
 use Tak\Liveproto\Handlers\Events;
 
+use Tak\Liveproto\Utils\Instance;
+
 final class NewJoinRequest extends Filter {
 	public function __construct(Filter ...$filters){
 		$this->items = $filters;
@@ -15,7 +17,7 @@ final class NewJoinRequest extends Filter {
 	public function apply(object $update) : object | false {
 		# updatePendingJoinRequests#7063c3db peer:Peer requests_pending:int recent_requesters:Vector<long> = Update; #
 		# updateBotChatInviteRequester#11dfa986 peer:Peer date:int user_id:long about:string invite:ExportedChatInvite qts:int = Update; #
-		if($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdatePendingJoinRequests or $update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateBotChatInviteRequester):
+		if(Instance::is($update,'updatePendingJoinRequests','updateBotChatInviteRequester')):
 			$applies = array_map(static fn(Filter $filter) : mixed => $filter->apply($update),$this->items);
 			$event = Events::copy($update);
 			$event->addBoundMethods = $this->boundMethods(...);

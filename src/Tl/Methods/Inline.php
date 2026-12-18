@@ -6,6 +6,10 @@ namespace Tak\Liveproto\Tl\Methods;
 
 use Tak\Liveproto\Attributes\Type;
 
+use Tak\Liveproto\Utils\Instance;
+
+use Tak\Liveproto\Enums\FileType;
+
 trait Inline {
 	protected function edit_inline(
 		#[Type('InputBotInlineMessageID')] object $id,
@@ -79,7 +83,7 @@ trait Inline {
 	) : mixed {
 		$result = $this->messages->sendInlineBotResult($this->get_input_peer($peer),random_int(PHP_INT_MIN,PHP_INT_MAX),$query_id,$id,...$args);
 		if(is_array($result->updates)):
-			$array = array_filter($result->updates,fn(object $update) : bool => $update->message instanceof \Tak\Liveproto\Tl\Types\Other\Message);
+			$array = array_filter($result->updates,fn(object $update) : bool => Instance::is($update->message,'message'));
 			$update = reset($array);
 			if(is_object($update) and is_object($update->message->reply_markup)):
 				$result->click = fn(mixed ...$arguments) : mixed => $this->click_button($update->message,...$arguments);

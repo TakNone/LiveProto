@@ -18,8 +18,6 @@ use Tak\Liveproto\Enums\FileType;
 
 use Tak\Liveproto\Enums\PhotoSizeType;
 
-use Tak\Liveproto\Enums\TransferKind;
-
 use Tak\Liveproto\Attributes\Type;
 
 # https://github.com/tdlib/td/blob/master/td/telegram/files/FileLocation.hpp #

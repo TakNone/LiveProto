@@ -66,6 +66,9 @@ final class Settings {
 				is_int($value) || $value = 10;
 				$value = min(max($value,1),100);
 				break;
+			case 'autoreconnect':
+				is_bool($value) || $value = true;
+				break;
 			case 'autocachepeers':
 				is_bool($value) || $value = false;
 				break;
@@ -79,6 +82,9 @@ final class Settings {
 				is_a($value,'Tak\\Liveproto\\Enums\\ProtocolType') || $value = null;
 				break;
 			case 'proxy':
+				if(is_string($value)):
+					$value = array('url'=>$value);
+				endif;
 				if(is_array($value) and array_is_list($value) === false):
 					if(isset($value['url']) and is_string($value['url'])):
 						$parsed = parse_url($value['url']);
@@ -101,6 +107,7 @@ final class Settings {
 							endif;
 							if(isset($query['secret']) and isset($value['secret']) === false):
 								$value['secret'] = $query['secret'];
+								$value['type'] = 'mtproxy';
 							endif;
 						endif;
 					endif;
@@ -108,6 +115,10 @@ final class Settings {
 					if(is_string($value['type']) === false) throw new \Exception('The value of the `type` parameter in the proxy must be of string type');
 					if(isset($value['address']) === false) throw new \Exception('The `address` parameter value must be set in the proxy');
 					if(is_string($value['address']) === false) throw new \Exception('The value of the `address` parameter in the proxy must be of string type');
+					$value['address'] = trim($value['address']);
+					$address = parse_url('tcp://'.$value['address']);
+					if(is_array($address) === false || count($address) !== 3 || empty($address['host']) || empty($address['port'])) throw new \Exception('The value of the `address` parameter in the proxy must be like ip:port');
+					if(filter_var(trim($address['host'],'[]'),FILTER_VALIDATE_IP) === false and preg_match('~^[a-z0-9._-]+$~i',$address['host']) !== 1) throw new \Exception('The value of the `address` parameter in the proxy must be like ip:port');
 					if(isset($value['username']) === false || is_string($value['username']) === false):
 						$value['username'] = null;
 					endif;

@@ -225,7 +225,7 @@ Usable by :
 - [ ] Bots
 
 ##### <pre>Returns</pre>
-Bool
+An instance of [SentCode](https://tl.liveproto.dev/#/type/auth.SentCode)
 
 ##### <pre>Example</pre>
 ```php
@@ -1199,7 +1199,7 @@ The result of the transfer, varying by transfer kind ( path, generator, or HTTP 
 
 ##### <pre>Example</pre>
 ```php
-$encryptedMessage = $client->fetchUpdate(array('updateNewEncryptedMessage','updateEncryption'),callback : fn(object $update) : bool => $update->message->file instanceof \Tak\Liveproto\Tl\Types\Other\EncryptedFile,timeout : 100)->await();
+$encryptedMessage = $client->fetchUpdate(array('updateNewEncryptedMessage','updateEncryption'),callback : fn(object $update) : bool => boolval(isset($update->message->file) and $update->message->file->getClass() === 'encryptedFile'),timeout : 100)->await();
 
 $path = $client->download_secret_file(to : './file',file : $encryptedMessage);
 

@@ -22,6 +22,10 @@ use Tak\Liveproto\Utils\Binary;
 
 use Tak\Liveproto\Utils\Logging;
 
+use Tak\Liveproto\Utils\Instance;
+
+use Tak\Liveproto\Tl\Schema;
+
 final class Handshake {
 	public PlainSender $sender;
 
@@ -50,15 +54,15 @@ final class Handshake {
 		Logging::log('Handshake','Selected DC : '.$dc);
 		if($expires_at === 0):
 			if($dc_id === 0):
-				$pqInnerData = new \Tak\Liveproto\Tl\Types\Other\PQInnerData($pqInnerParams);
+				$pqInnerData = Schema::create('pQInnerData',$pqInnerParams);
 			else:
-				$pqInnerData = new \Tak\Liveproto\Tl\Types\Other\PQInnerDataDc($pqInnerParams + array('dc'=>$dc));
+				$pqInnerData = Schema::create('pQInnerDataDc',$pqInnerParams + array('dc'=>$dc));
 			endif;
 		else:
 			if($dc_id === 0):
-				$pqInnerData = new \Tak\Liveproto\Tl\Types\Other\PQInnerDataTemp($pqInnerParams + array('expires_in'=>$expires_in));
+				$pqInnerData = Schema::create('pQInnerDataTemp',$pqInnerParams + array('expires_in'=>$expires_in));
 			else:
-				$pqInnerData = new \Tak\Liveproto\Tl\Types\Other\PQInnerDataTempDc($pqInnerParams + array('dc'=>$dc,'expires_in'=>$expires_in));
+				$pqInnerData = Schema::create('pQInnerDataTempDc',$pqInnerParams + array('dc'=>$dc,'expires_in'=>$expires_in));
 			endif;
 		endif;
 		$data = $pqInnerData->read();
@@ -76,7 +80,7 @@ final class Handshake {
 		$reqDH = $this(method : 'reqDHParams',nonce : $nonce,server_nonce : $serverNonce,p : gmp_export(min($p,$q)),q : gmp_export(max($p,$q)),public_key_fingerprint : $fingerprint,encrypted_data : $cipher);
 		$reqDH->nonce === $nonce || throw new Security('Nonce from server is not equal to nonce !');
 		$reqDH->server_nonce === $serverNonce || throw new Security('Server nonce from server is not equal to server nonce !');
-		if($reqDH instanceof \Tak\Liveproto\Tl\Types\Other\ServerDHParamsFail):
+		if(Instance::is($reqDH,'serverDHParamsFail')):
 			throw new \Exception('Server DH Params Fail !');
 		endif;
 		list($key,$iv) = Helper::generateKeyNonces(gmp_export($serverNonce,0x10),gmp_export($newNonce,0x20));
@@ -106,7 +110,7 @@ final class Handshake {
 			Security::checkG(strval($g),$dhPrime);
 			Security::checkG(strval($g_a),$dhPrime,true);
 			Security::checkG(strval($g_b),$dhPrime,true);
-			$clientDHData = (new \Tak\Liveproto\Tl\Types\Other\ClientDHInnerData)(nonce : $nonce,server_nonce : $serverNonce,retry_id : $retryId,g_b : gmp_export($g_b));
+			$clientDHData = Schema::create('clientDHInnerData')->request(nonce : $nonce,server_nonce : $serverNonce,retry_id : $retryId,g_b : gmp_export($g_b));
 			$data = $clientDHData->read();
 			$clientDhEncrypted = Aes::encrypt(sha1($data,true).$data,$key,$iv);
 			Logging::log('Aes','Encrypt ige length = '.strlen($clientDhEncrypted));
@@ -114,7 +118,7 @@ final class Handshake {
 			$setClientDH->nonce === $nonce || throw new Security('Nonce from server is not equal to nonce !');
 			$setClientDH->server_nonce === $serverNonce || throw new Security('Server nonce from server is not equal to server nonce !');
 			$authKey = new AuthKey(gab : $g_a_b,expires_at : $expires_at);
-			if($setClientDH instanceof \Tak\Liveproto\Tl\Types\Other\DhGenOk):
+			if(Instance::is($setClientDH,'dhGenOk')):
 				$newNonceHashCalculated = $authKey->calcNewNonceHash(gmp_export($newNonce,0x20),0x1);
 				$setClientDH->new_nonce_hash1 === $newNonceHashCalculated || throw new Security('Nonce hash 1 is not equal to nonce hash calculated !');
 				$genSalt = new Binary();
@@ -124,12 +128,12 @@ final class Handshake {
 				Logging::log('Generate','Salt : '.$salt);
 				Logging::log('Handshake','OK !');
 				return array($authKey,$timeOffset,$salt,$salt_valid_until);
-			elseif($setClientDH instanceof \Tak\Liveproto\Tl\Types\Other\DhGenRetry):
+			elseif(Instance::is($setClientDH,'dhGenRetry')):
 				$newNonceHashCalculated = $authKey->calcNewNonceHash(gmp_export($newNonce,0x20),0x2);
 				$setClientDH->new_nonce_hash2 === $newNonceHashCalculated || throw new Security('Nonce hash 2 is not equal to nonce hash calculated !');
 				Logging::log('Handshake','Dh gen retry !',E_ERROR);
 				continue;
-			elseif($setClientDH instanceof \Tak\Liveproto\Tl\Types\Other\DhGenFail):
+			elseif(Instance::is($setClientDH,'dhGenFail')):
 				$newNonceHashCalculated = $authKey->calcNewNonceHash(gmp_export($newNonce,0x20),0x3);
 				$setClientDH->new_nonce_hash3 === $newNonceHashCalculated || throw new Security('Nonce hash 3 is not equal to nonce hash calculated !');
 				Logging::log('Handshake','Dh gen fail !',E_ERROR);
@@ -141,9 +145,8 @@ final class Handshake {
 		throw new \RuntimeException('Authentication failed !');
 	}
 	public function __invoke(string $method,mixed ...$arguments) : object {
-		$class = strval('Tak\\Liveproto\\Tl\\Functions\Other\\'.ucfirst($method));
-		$raw = new $class;
-		$this->sender->send($raw->request(...$arguments));
+		$raw = Schema::method($method) ?? throw new \Exception('Call to undefined function '.$method.'()');
+		$this->sender->send($raw->create()->request(...$arguments));
 		return $this->sender->receive();
 	}
 }

@@ -58,7 +58,7 @@ final class RpcError extends Exception {
 		endif;
 		return $descriptions;
 	}
-	public function __toString(){
+	public function __toString() : string {
 		return $this->getMessage().chr(32).$this->getCode().chr(32).chr(58).chr(32).$this->getDescription();
 	}
 }

@@ -4,7 +4,11 @@ declare(strict_types = 1);
 
 namespace Tak\Liveproto\Utils;
 
-use Tak\Liveproto\Tl\All;
+use Tak\Liveproto\Tl\Schema;
+
+use Tak\Liveproto\Tl\Descriptor;
+
+use Tak\Liveproto\Tl\Decoder;
 
 use Stringable;
 
@@ -89,8 +93,14 @@ final class Binary implements Stringable {
 		return match(intval($constructorId)){
 			0xbc799737 , 0x997275b5 , 0x3fedd339 => (object) ['bool'=>$this->readBool(...)],
 			0x1cb5c415 => (object) ['vector'=>$this->readVector(...)],
-			default => All::getConstructor($constructorId)->response($this)
+			default => $this->readFields(Schema::id($constructorId))
 		};
+	}
+	public function readFields(Descriptor $tl) : object {
+		$offset = 0;
+		$object = Decoder::fields($tl,$this->data,$offset);
+		$this->read($offset);
+		return $object;
 	}
 	public function read(int $length = PHP_INT_MAX) : mixed {
 		$read = substr($this->data,0x0,$length);
@@ -200,9 +210,8 @@ final class Binary implements Stringable {
 		return $this;
 	}
 	public function __debugInfo() : array {
-		$class = strval($this);
 		return array(
-			'class'=>class_exists($class) ? new $class : null,
+			'class'=>strval($this),
 			'bytes'=>$this->data
 		);
 	}
@@ -212,7 +221,7 @@ final class Binary implements Stringable {
 			if($remaining > 4):
 				$constructorId = $this->readInt();
 				$this->undo();
-				return All::getConstructor($constructorId)->getClass();
+				return Schema::id($constructorId)->name;
 			else:
 				return strval(null);
 			endif;

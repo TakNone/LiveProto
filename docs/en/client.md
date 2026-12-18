@@ -5,7 +5,7 @@
 - `__construct` => <kbd>void</kbd> : Initializes the Telegram client
 
   - <kbd>string | null $resourceName</kbd> , the saved session identifier ( or `null` for a new session which is not going to be saved )
-  - <kbd>string | null $storageDriver</kbd> , the operation mode (e.g. `"mysql"`, `"string"`, `"text"`) or `null`
+  - <kbd>string | null $storageDriver</kbd> , the operation mode (e.g. `"mysql"`, `"postgresql"`, `"mongodb"`, `"redis"`, `"sqlite"`, `"string"`, `"text"`) or `null`
   - <kbd>Settings $settings</kbd> , an instance of configuration settings
 
 - `connect` => <kbd>void</kbd> : Establishes a TCP connection to the current data center

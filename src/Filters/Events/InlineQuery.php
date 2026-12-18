@@ -8,12 +8,14 @@ use Tak\Liveproto\Filters\Filter;
 
 use Tak\Liveproto\Handlers\Events;
 
+use Tak\Liveproto\Utils\Instance;
+
 final class InlineQuery extends Filter {
 	public function __construct(Filter ...$filters){
 		$this->items = $filters;
 	}
 	public function apply(object $update) : object | false {
-		if($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateBotInlineQuery):
+		if(Instance::is($update,'updateBotInlineQuery')):
 			$applies = array_map(static fn(Filter $filter) : mixed => $filter->apply($update),$this->items);
 			$event = Events::copy($update);
 			$event->addBoundMethods = $this->boundMethods(...);
@@ -48,12 +50,12 @@ final class InlineQuery extends Filter {
 			return $event->getClient()->messages->setInlineBotResults($event->query_id,$results,$cache,...$args);
 		};
 		$event->type = match(true){
-			$event->peer_type instanceof \Tak\Liveproto\Tl\Types\Other\InlineQueryPeerTypeBroadcast => 'channel',
-			$event->peer_type instanceof \Tak\Liveproto\Tl\Types\Other\InlineQueryPeerTypeMegagroup => 'supergroup',
-			$event->peer_type instanceof \Tak\Liveproto\Tl\Types\Other\InlineQueryPeerTypePM => 'private',
-			$event->peer_type instanceof \Tak\Liveproto\Tl\Types\Other\InlineQueryPeerTypeChat => 'group',
-			$event->peer_type instanceof \Tak\Liveproto\Tl\Types\Other\InlineQueryPeerTypeSameBotPM => 'self',
-			$event->peer_type instanceof \Tak\Liveproto\Tl\Types\Other\InlineQueryPeerTypeBotPM => 'bot',
+			Instance::is($event->peer_type,'inlineQueryPeerTypeBroadcast') => 'channel',
+			Instance::is($event->peer_type,'inlineQueryPeerTypeMegagroup') => 'supergroup',
+			Instance::is($event->peer_type,'inlineQueryPeerTypePM') => 'private',
+			Instance::is($event->peer_type,'inlineQueryPeerTypeChat') => 'group',
+			Instance::is($event->peer_type,'inlineQueryPeerTypeSameBotPM') => 'self',
+			Instance::is($event->peer_type,'inlineQueryPeerTypeBotPM') => 'bot',
 			default => 'unknown'
 		};
 		unset($event->addBoundMethods);

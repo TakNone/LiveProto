@@ -6,13 +6,13 @@ namespace Tak\Liveproto\Network;
 
 use Tak\Liveproto\Tl\Caller;
 
-use Tak\Liveproto\Tl\DocBuilder;
-
 use Tak\Liveproto\Utils\Tools;
 
 use Tak\Liveproto\Utils\Settings;
 
 use Tak\Liveproto\Utils\Logging;
+
+use Tak\Liveproto\Utils\Memory;
 
 use Tak\Liveproto\Crypto\Rsa;
 
@@ -30,13 +30,19 @@ use Tak\Liveproto\Enums\Authentication;
 
 use Tak\Liveproto\Enums\MTProtoKeepAlive;
 
+use Tak\Liveproto\Errors\NetworkError;
+
 use Tak\Liveproto\Filters\Filter;
+
+use Tak\Liveproto\Tl\Schema;
 
 use Tak\Asyncio\Loop;
 
 use Tak\Asyncio\Sync\Mutex;
 
 use Stringable;
+
+use function Tak\Asyncio\retry;
 
 final class Client extends Caller implements Stringable {
 	protected Session $session;
@@ -75,25 +81,48 @@ final class Client extends Caller implements Stringable {
 			$this->load->api_hash = $settings->getApiHash();
 		endif;
 		$this->mutex = new Mutex;
-		$this->dcOptions = array(new \Tak\Liveproto\Tl\Types\Other\DcOption(['id'=>$this->load->dc,'ip_address'=>$this->load->ip,'port'=>$this->load->port,'client'=>$this,'media_only'=>boolval($this->load->media_only),'expires_at'=>$this->load->expires_at]));
+		$this->dcOptions = array(Schema::create('dcOption',['id'=>$this->load->dc,'ip_address'=>$this->load->ip,'port'=>$this->load->port,'client'=>$this,'media_only'=>boolval($this->load->media_only),'expires_at'=>$this->load->expires_at]));
 		$proxy = $this->settings->getProxy();
-		$this->mtproxy = (is_null($proxy) === false and strtoupper($proxy['type']) === 'MTPROXY') ? $this->inputClientProxy(address : parse_url($proxy['address'],PHP_URL_HOST),port : parse_url($proxy['address'],PHP_URL_PORT)) : null;
+		$this->mtproxy = (is_null($proxy) === false and strtoupper($proxy['type']) === 'MTPROXY') ? $this->inputClientProxy(address : trim(parse_url('tcp://'.$proxy['address'],PHP_URL_HOST),'[]'),port : parse_url('tcp://'.$proxy['address'],PHP_URL_PORT)) : null;
 	}
 	public function connect(bool $reconnect = false,bool $reset = false,bool $origin = true) : void {
 		if($reconnect):
 			$this->disconnect();
 		endif;
 		Logging::log('Client','Connect to IP : '.$this->load->ip);
-		$this->transport = new TcpTransport($this->load->ip,$this->load->port,$this->load->dc,$this->settings->protocol,$this->settings->proxy,$this->session->testmode,boolval($this->load->media_only));
-		if($this->load->auth_key instanceof \stdClass or $reset):
-			$expires_in = intval($this->load->expires_at - time());
-			$expires_in = intval($expires_in > 0 ? $expires_in : 0);
-			$connect = new Handshake($this->transport,$this->session);
-			list($this->load->auth_key,$this->load->time_offset,$this->load->salt,$this->load->salt_valid_until) = $connect->authentication($this->load->dc,$this->session->testmode,boolval($this->load->media_only),$expires_in);
-		endif;
-		$this->sender = new Sender($this->transport,$this->session,$this->handler,$this->transport->protocol instanceof \Tak\Liveproto\Network\Protocols\Http ? MTProtoKeepAlive::HTTP_LONG_POLL : ($origin ? MTProtoKeepAlive::PING_PONG : MTProtoKeepAlive::NONE));
+		$this->transport = retry(function() use($reset) : TcpTransport {
+			$transport = new TcpTransport($this->load->ip,$this->load->port,$this->load->dc,$this->settings->protocol,$this->settings->proxy,$this->session->testmode,boolval($this->load->media_only));
+			try {
+				if($this->load->auth_key instanceof \stdClass or $reset):
+					$expires_in = intval($this->load->expires_at - time());
+					$expires_in = intval($expires_in > 0 ? $expires_in : 0);
+					$connect = new Handshake($transport,$this->session);
+					list($this->load->auth_key,$this->load->time_offset,$this->load->salt,$this->load->salt_valid_until) = $connect->authentication($this->load->dc,$this->session->testmode,boolval($this->load->media_only),$expires_in);
+				endif;
+			} catch(\Throwable $error){
+				$transport->close();
+				throw $error;
+			}
+			return $transport;
+		},attempts : max(1,intval(Settings::envGuess('CONNECT_ATTEMPTS',4))),delay : 0.5,when : fn(\Throwable $error) : bool => $error instanceof NetworkError and $error->recoverable,jitter : true);
+		$this->sender = new Sender($this->transport,$this->session,$this->handler,$this->transport->protocol instanceof \Tak\Liveproto\Network\Protocols\Http ? MTProtoKeepAlive::HTTP_LONG_POLL : ($origin ? MTProtoKeepAlive::PING_PONG : MTProtoKeepAlive::NONE),fn() : null => $this->restore($origin));
 		$this->connected = true;
-		if($origin) $this->init();
+		if($origin):
+			try {
+				$this->init();
+			} catch(\Throwable $error){
+				$this->disconnect();
+				throw $error;
+			}
+		endif;
+	}
+	private function restore(bool $origin) : null {
+		Logging::log('Client','The connection is back , restoring the session ...',E_NOTICE);
+		$this->init();
+		if($origin and $this->isAuthorized() and $this->settings->receiveUpdates):
+			$this->handler->recoveringGaps();
+		endif;
+		return null;
 	}
 	public function init() : void {
 		if($this->connected):
@@ -106,7 +135,7 @@ final class Client extends Caller implements Stringable {
 	}
 	public function setDC(string $ip,int $port,int $id) : void {
 		list($this->load->ip,$this->load->port,$this->load->dc) = func_get_args();
-		$this->dcOptions = array(new \Tak\Liveproto\Tl\Types\Other\DcOption(['id'=>$id,'ip_address'=>$ip,'port'=>$port,'client'=>$this,'media_only'=>boolval($this->load->media_only),'expires_at'=>$this->load->expires_at]));
+		$this->dcOptions = array(Schema::create('dcOption',['id'=>$id,'ip_address'=>$ip,'port'=>$port,'client'=>$this,'media_only'=>boolval($this->load->media_only),'expires_at'=>$this->load->expires_at]));
 	}
 	public function changeDC(int $dc_id) : void {
 		Logging::log('Client','Try change dc ...');
@@ -213,7 +242,7 @@ final class Client extends Caller implements Stringable {
 		return $this->load->step;
 	}
 	public function layer(bool $secret = false) : int {
-		return DocBuilder::layer($secret);
+		return Schema::layer($secret);
 	}
 	public function registerFilteredFunctions() : void {
 		$functions = get_defined_functions();
@@ -317,7 +346,7 @@ final class Client extends Caller implements Stringable {
 		if($this->settings->autoCachePeers):
 			iterator_to_array($bot ? $this->get_difference() : $this->get_dialogs());
 		endif;
-		gc_collect_cycles();
+		Memory::cleanup();
 		if($run_until_disconnected):
 			Loop::run();
 		endif;
@@ -395,7 +424,9 @@ final class Client extends Caller implements Stringable {
 		$this->connect(reset : $reset,origin : false);
 	}
 	public function __destruct(){
-		$this->disconnect();
+		if($this->connected):
+			$this->disconnect();
+		endif;
 	}
 	public function __toString() : string {
 		return $this->session->getStringSession();

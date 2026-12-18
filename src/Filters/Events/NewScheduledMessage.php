@@ -8,12 +8,14 @@ use Tak\Liveproto\Filters\Filter;
 
 use Tak\Liveproto\Handlers\Events;
 
+use Tak\Liveproto\Utils\Instance;
+
 final class NewScheduledMessage extends Filter {
 	public function __construct(Filter ...$filters){
 		$this->items = $filters;
 	}
 	public function apply(object $update) : object | false {
-		if($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateNewScheduledMessage):
+		if(Instance::is($update,'updateNewScheduledMessage')):
 			$messages = new Messages(...$this->items);
 			return $messages->apply($update);
 		else:

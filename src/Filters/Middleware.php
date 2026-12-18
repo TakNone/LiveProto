@@ -4,8 +4,6 @@ declare(strict_types = 1);
 
 namespace Tak\Liveproto\Filters;
 
-use Tak\Liveproto\Utils\Instance;
-
 use Attribute;
 
 #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD | Attribute::TARGET_FUNCTION | Attribute::IS_REPEATABLE)]

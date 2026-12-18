@@ -10,6 +10,8 @@ use Tak\Liveproto\Enums\EmailPurpose;
 
 use Tak\Liveproto\Enums\Authentication;
 
+use Tak\Liveproto\Utils\Instance;
+
 trait Account {
 	public function update_password(
 		#[\SensitiveParameter] ? string $password = null,
@@ -49,7 +51,7 @@ trait Account {
 		$purpose = $this->email_purpose($email_purpose);
 		$result = $this->account->sendVerifyEmailCode(purpose : $purpose,email : $email);
 		if($this->load->step === Authentication::NEED_EMAIL):
-			if($result instanceof \Tak\Liveproto\Tl\Types\Account\SentEmailCode):
+			if(Instance::is($result,'account.sentEmailCode')):
 				$this->load->step = Authentication::NEED_EMAIL_VERIFY;
 			endif;
 		endif;
@@ -59,7 +61,7 @@ trait Account {
 		$purpose = $this->email_purpose($email_purpose);
 		$verification = $this->emailVerificationCode(code : strval($code));
 		$result = $this->account->verifyEmail(purpose : $purpose,verification : $verification);
-		if($result instanceof \Tak\Liveproto\Tl\Types\Account\EmailVerifiedLogin):
+		if(Instance::is($result,'account.emailVerifiedLogin')):
 			$result->sent_code = $this->apply_sent_code($result->sent_code);
 		endif;
 		return $result;
@@ -69,7 +71,7 @@ trait Account {
 			EmailPurpose::LOGINSETUP => array('phone_number'=>$this->load->phonenumber,'phone_code_hash'=>$this->load->phonecodehash),
 			EmailPurpose::LOGINCHANGE => array(),
 			EmailPurpose::PASSPORT => array(),
-			default => \Exception('Unknown email purpose !')
+			default => throw new \Exception('Unknown email purpose !')
 		};
 		return call_user_func(array($this,$purpose->value),...$args);
 	}

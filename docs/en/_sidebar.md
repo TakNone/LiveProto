@@ -10,6 +10,7 @@
 - Getting started
 
   - [Configuration](en/configuration.md)
+  - [Connection](en/connection.md)
   - [Database](en/database.md)
   - [Authorization](en/authorization.md)
   - [Invoking Methods](en/invoking.md)

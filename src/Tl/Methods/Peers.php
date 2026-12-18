@@ -4,9 +4,12 @@ declare(strict_types = 1);
 
 namespace Tak\Liveproto\Tl\Methods;
 
+use Exception;
 use Tak\Liveproto\Enums\PeerType;
 
 use Tak\Liveproto\Attributes\Type;
+
+use Tak\Liveproto\Utils\Instance;
 
 use Throwable;
 
@@ -40,7 +43,7 @@ trait Peers {
 				if(is_null($path) === false):
 					$hash = trim(basename($path),chr(43));
 					$checked = $this->messages->checkChatInvite($hash);
-					if($checked instanceof \Tak\Liveproto\Tl\Types\Other\ChatInvite):
+					if(Instance::is($checked,'chatInvite')):
 						throw new \BadMethodCallException('You must first use the `importChatInvite` method to join the chat');
 					else:
 						return $this->get_input_peer($checked->chat->id,isset($checked->chat->access_hash) ? $checked->chat->access_hash : 0);
@@ -161,15 +164,15 @@ trait Peers {
 		$this->peersType = array_slice(array : $this->peersType,offset : -200,preserve_keys : true);
 		if(key_exists($hash,$this->peersType) === false):
 			$info = $this->get_peer($peer);
-			if(str_contains(get_class($info),'User')):
+			if(str_contains(ucfirst($info->getClass()),'User')):
 				$this->peersType[$hash] = match(true){
 					$info->self => PeerType::SELF,
 					$info->bot => PeerType::BOT,
 					default => PeerType::USER
 				};
-			elseif(str_contains(get_class($info),'Chat')):
+			elseif(str_contains(ucfirst($info->getClass()),'Chat')):
 				$this->peersType[$hash] = PeerType::CHAT;
-			elseif(str_contains(get_class($info),'Channel')):
+			elseif(str_contains(ucfirst($info->getClass()),'Channel')):
 				$this->peersType[$hash] = match(true){
 					$info->broadcast => PeerType::CHANNEL,
 					$info->megagroup => PeerType::MEGAGROUP,

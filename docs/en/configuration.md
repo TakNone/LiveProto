@@ -35,17 +35,18 @@ $settings->setMediaWorkers(3);
 $settings->setParallelDownloads(50);
 $settings->setParallelUploads(3);
 $settings->setAutoCachePeers(false);
+$settings->setAutoReconnect(true);
 $settings->setIPv6(true);
 $settings->setTestMode(false);
 $settings->setDC(1);
 $settings->setProtocol(Tak\Liveproto\Enums\ProtocolType::TcpFull);
 $settings->setProxy(type : 'socks5',address : '127.0.0.1:443',username : 'ProxyUser',password : 'ProxyPassword');
 $settings->setTakeout(message_users : true,message_chats : true,message_megagroups : true,message_channels : true);
-$params = new \Tak\Liveproto\Tl\Types\Other\JsonObject([
+$params = \Tak\Liveproto\Tl\Schema::create('jsonObject',[
 	'value'=>array(
-		new \Tak\Liveproto\Tl\Types\Other\JsonObjectValue([
+		\Tak\Liveproto\Tl\Schema::create('jsonObjectValue',[
 			'key'=>'tz_offset',
-			'value'=>new \Tak\Liveproto\Tl\Types\Other\JsonNumber([
+			'value'=>\Tak\Liveproto\Tl\Schema::create('jsonNumber',[
 				'value'=>(float) (new DateTime('now',new DateTimeZone(date_default_timezone_get())))->getOffset()
 			])
 		])
@@ -58,7 +59,7 @@ $settings->setMaxSizeLog(100 * 1024 * 1024);
 $settings->setPathLog('Liveproto.log');
 
 
-/* If you want to use MySQL */
+/* If you want to use MySQL / PostgreSQL / MongoDB / Redis */
 $settings->setServer('localhost');
 $settings->setUsername('Username');
 $settings->setPassword('Password');
@@ -206,6 +207,15 @@ If true, the client initially caches all peers each time so that there is no gap
 
 !> For bots, the process may take a long time due to the large number of updates. First make sure then try to enable it
 
+## Auto Reconnect
+
+- Type : `Boolean` <kbd>optional</kbd>
+- Default : `True`
+
+If true, the client reconnects by itself as soon as the connection is lost and keeps trying until the network is back, If false, it reconnects only when you send the next request
+
+?> In both cases the session stays the same and the requests that were waiting for an answer are sent again after the reconnect, read more in [Connection](en/connection.md)
+
 ## IPv6
 
 - Type : `Boolean` <kbd>optional</kbd>
@@ -247,29 +257,52 @@ Set the tcp connection [`protocol`](en/enums.md#ProtocolType)
 
 ## Proxy
 
-- Type : `...String` <kbd>optional</kbd>
+- Type : `String | ...String` <kbd>optional</kbd>
 
-`SOCKS5` and `HTTP` : You must pass `type` and `address` arguments & `username` and `password` parameters are optional
+`SOCKS5` , `SOCKS5H` , `HTTP` and `HTTPS` : You must pass `type` and `address` arguments & `username` and `password` parameters are optional
 
-`SOCKS4` : You must pass `type` and `address` arguments & `user` parameter is optional
+`SOCKS4` and `SOCKS4A` : You must pass `type` and `address` arguments & `user` parameter is optional
 
 `MTPROXY` : You must pass `type` and `address` and `secret` arguments
 
-!> Possible values ​​for the type parameter : `SOCKS5` , `SOCKS4` , `HTTP` , `MTPROXY`
+!> Possible values ​​for the type parameter : `SOCKS5` , `SOCKS5H` , `SOCKS4` , `SOCKS4A` , `HTTP` , `HTTPS` , `MTPROXY`
 
 ?> **TLS** is set up by adding the letter `s` to the end of each proxy type , like ( case insensitive ) : `SOCKS5s` , `SOCKS4s` , `HTTPs`
+
+| Type | What it does |
+|------------|------------|
+| `socks5` | SOCKS5 , optional `username` and `password` |
+| `socks5h` | SOCKS5 where the proxy resolves the names |
+| `socks4` , `socks4a` | SOCKS4 and SOCKS4a , optional `user` |
+| `http` | HTTP `CONNECT` , optional `username` and `password` |
+| `https` | HTTP `CONNECT` over TLS to the proxy , what browsers call an HTTPS proxy |
+| `socks5s` , `socks4s` | SOCKS over TLS to the proxy |
+| `mtproxy` | MTProxy with a plain , a `dd` or an `ee` ( fake TLS ) secret , in hex or base64 |
 
 ```php
 $settings->setProxy(type : 'socks4',address : '127.0.0.1:443',user : 'ProxyUser');
 
 $settings->setProxy(url : 'socks5://<username>:<password>@127.0.0.1:443');
 
+$settings->setProxy('socks5h://<username>:<password>@proxy.example.com:1080');
+
 $settings->setProxy(type : 'mtproxy',url : 'https://t.me/proxy?server=127.0.0.1&port=443&secret=<secret>');
+
+$settings->setProxy('tg://proxy?server=127.0.0.1&port=443&secret=<secret>');
 
 $settings->setProxy(type : 'https',address : '127.0.0.1:443');
 
+$settings->setProxy(type : 'https',address : 'proxy.example.com:8443',cafile : '/path/to/ca.pem');
+
 $settings->setProxy(type : 'http',address : '127.0.0.1:80',username : 'ProxyUser',password : 'ProxyPassword');
 ```
+
+- A single string is read as the `url` , a link that carries a `secret` is an `MTPROXY`
+- The address is only `ip:port` , without a scheme and without the username and the password , the ip may be an IPv4 , an IPv6 like `[2001:db8::1]:1080` or a host name
+- The certificate of a TLS proxy is verified , pass `cafile` for a private certificate authority or `verify : false` to skip the check , both are used only by the TLS types
+- A wrong address throws when the settings are read , a wrong type fails in `connect()` with a permanent `NetworkError` , before any connection is opened
+
+!> A proxy that refuses the username or the password is a permanent error , the client does not keep retrying it , read more in [Connection](en/connection.md)
 
 ## Params
 
@@ -311,7 +344,7 @@ You can set the log file path in which file the logs are saved
 - Type : `Integer` <kbd>optional</kbd>
 - Default : `localhost`
 
-The IP of the server on which the database is to be set
+The IP of the server on which the database is to be set, You can also add the port to it ( like : `127.0.0.1:3307` )
 
 ### Username
 
@@ -330,4 +363,4 @@ Your database password
 - Type : `String` <kbd>optional</kbd>
 - Default : `$Username`
 
-Your database name, By default, the database username value is set for it
+Your database name, By default, the database username value is set for it ( For Redis it is the number of the database )

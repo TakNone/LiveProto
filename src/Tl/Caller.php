@@ -171,7 +171,8 @@ final class Properties {
 			ksort($results);
 			return $results;
 		endif;
-		if($class = $this->createObject('Tak\\Liveproto\\Tl\\Functions\\'.ucfirst($this->property).'\\'.ucfirst($name))):
+		$tl = strval(strtolower($this->property) === 'other' ? $name : $this->property.chr(46).$name);
+		if($method = Schema::method($tl)):
 			$parameters = [
 				'raw'=>[
 					'func'=>is_bool(...),
@@ -265,7 +266,7 @@ final class Properties {
 					unset($arguments['businessConnectionId']);
 				endif;
 			endif;
-			$request = new $class($arguments);
+			$request = $method->create($arguments);
 			if($raw):
 				return $request;
 			elseif($this->connected):
@@ -296,8 +297,8 @@ final class Properties {
 			else:
 				throw new \RuntimeException('You are not yet connected to send a request !');
 			endif;
-		elseif($class = $this->createObject('Tak\\Liveproto\\Tl\\Types\\'.ucfirst($this->property).'\\'.ucfirst($name))):
-			return new $class($arguments);
+		elseif($constructor = Schema::constructor($tl)):
+			return $constructor->create($arguments);
 		elseif(method_exists($this->parent,$name)):
 			$reflection = new \ReflectionClass($this->parent);
 			$method = $reflection->getMethod($name);
@@ -305,9 +306,6 @@ final class Properties {
 		else:
 			throw new \Exception('Call to undefined function '.$name.'()');
 		endif;
-	}
-	private function createObject(string $class) : object | false {
-		return class_exists($class) ? new $class : false;
 	}
 }
 

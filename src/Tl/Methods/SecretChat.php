@@ -16,6 +16,8 @@ use Tak\Liveproto\Utils\Logging;
 
 use Tak\Liveproto\Enums\RekeyState;
 
+use Tak\Liveproto\Utils\Instance;
+
 use function Tak\Asyncio\File\getSize;
 
 trait SecretChat {
@@ -141,24 +143,24 @@ trait SecretChat {
 		$this->send_action($chat_id,$action);
 	}
 	private function handle_decrypted_message(object $decrypted,object $message) : object | null {
-		Logging::log('Secret Chat','handle decrypted message : '.get_class($decrypted));
-		if($decrypted instanceof \Tak\Liveproto\Tl\Types\Secret\DecryptedMessageService):
-			Logging::log('Secret Chat','handle decrypted message action : '.get_class($decrypted->action));
-			if($decrypted->action instanceof \Tak\Liveproto\Tl\Types\Secret\DecryptedMessageActionRequestKey):
+		Logging::log('Secret Chat','handle decrypted message : '.$decrypted->getClass());
+		if(Instance::is($decrypted,'secret.decryptedMessageService')):
+			Logging::log('Secret Chat','handle decrypted message action : '.$decrypted->action->getClass());
+			if(Instance::is($decrypted->action,'secret.decryptedMessageActionRequestKey')):
 				$this->accept_rekey($message->chat_id,$decrypted->action->exchange_id,$decrypted->action->g_a);
 				return null;
-			elseif($decrypted->action instanceof \Tak\Liveproto\Tl\Types\Secret\DecryptedMessageActionAcceptKey):
+			elseif(Instance::is($decrypted->action,'secret.decryptedMessageActionAcceptKey')):
 				$this->commit_rekey($message->chat_id,$decrypted->action->exchange_id,$decrypted->action->g_b,$decrypted->action->key_fingerprint);
 				return null;
-			elseif($decrypted->action instanceof \Tak\Liveproto\Tl\Types\Secret\DecryptedMessageActionCommitKey):
+			elseif(Instance::is($decrypted->action,'secret.decryptedMessageActionCommitKey')):
 				$this->complete_rekey($message->chat_id,$decrypted->action->exchange_id,$decrypted->action->key_fingerprint);
 				return null;
-			elseif($decrypted->action instanceof \Tak\Liveproto\Tl\Types\Secret\DecryptedMessageActionAbortKey):
+			elseif(Instance::is($decrypted->action,'secret.decryptedMessageActionAbortKey')):
 				$this->abort_rekey($message->chat_id,$decrypted->action->exchange_id);
 				return null;
-			elseif($decrypted->action instanceof \Tak\Liveproto\Tl\Types\Secret\DecryptedMessageActionNoop):
+			elseif(Instance::is($decrypted->action,'secret.decryptedMessageActionNoop')):
 				return null;
-			elseif($decrypted->action instanceof \Tak\Liveproto\Tl\Types\Secret\DecryptedMessageActionResend):
+			elseif(Instance::is($decrypted->action,'secret.decryptedMessageActionResend')):
 				$chat = $this->get_secret($message->chat_id);
 				$decrypted->action->start_seq_no -= intval($chat['creator'] === true);
 				$decrypted->action->end_seq_no -= intval($chat['creator'] === true);
@@ -172,11 +174,11 @@ trait SecretChat {
 					Logging::log('Secret Chat','resend seq no : '.$seq);
 				endfor;
 				return null;
-			elseif($decrypted->action instanceof \Tak\Liveproto\Tl\Types\Secret\DecryptedMessageActionSetMessageTTL):
+			elseif(Instance::is($decrypted->action,'secret.decryptedMessageActionSetMessageTTL')):
 				$chat = $this->get_secret($message->chat_id);
 				$chat['ttl'] = $decrypted->action->ttl_seconds;
 				$this->set_secret(...$chat);
-			elseif($decrypted->action instanceof \Tak\Liveproto\Tl\Types\Secret\DecryptedMessageActionNotifyLayer):
+			elseif(Instance::is($decrypted->action,'secret.decryptedMessageActionNotifyLayer')):
 				$chat = $this->get_secret($message->chat_id);
 				$chat['layer'] = $decrypted->action->layer;
 				$this->set_secret(...$chat);
@@ -185,7 +187,7 @@ trait SecretChat {
 				endif;
 				return null;
 			endif;
-		elseif($decrypted instanceof \Tak\Liveproto\Tl\Types\Secret\DecryptedMessageLayer):
+		elseif(Instance::is($decrypted,'secret.decryptedMessageLayer')):
 			$chat = $this->get_secret($message->chat_id);
 			$chat['layer'] = $decrypted->layer;
 			$chat['in_seq_no']++;

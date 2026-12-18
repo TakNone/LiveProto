@@ -2,6 +2,12 @@
 
 ?> Note, The session and information about the peers must be saved somewhere, so here we want to introduce various data saving modes
 
+> [!TIP]
+> All databases are driven by the native asynchronous drivers of [Asyncio](https://github.com/TakNone/Asyncio), you do not need `PDO` or any other database extension and a slow query never blocks your updates
+
+> [!TIP]
+> You can add the port to the server for all of them ( like : `127.0.0.1:3307` )
+
 ## MySQL
 
 MySQL database is currently the most optimal way and I recommend it to you
@@ -26,9 +32,86 @@ $settings->setDatabase('DatabaseName');
 $client = new Client('YourSessionName','mysql',$settings);
 ```
 
+## PostgreSQL
+
+PostgreSQL works the same way as MySQL, the session is kept in a table named after your session
+
+```php
+use Tak\Liveproto\Network\Client;
+
+use Tak\Liveproto\Utils\Settings;
+
+$settings = new Settings();
+
+/* Telegram Settings */
+$settings->setApiId(5368212);
+$settings->setApiHash('87fb8a7a6dc103f87e2e27a30868ce86');
+
+/* If you want to use PostgreSQL */
+$settings->setServer('localhost');
+$settings->setUsername('Username');
+$settings->setPassword('Password');
+$settings->setDatabase('DatabaseName');
+
+$client = new Client('YourSessionName','postgresql',$settings);
+```
+
+## MongoDB
+
+The session is kept as a single document in a collection named after your session and every peer is a document of its own
+
+?> Username and password are optional here, leave them out if your server does not need authentication
+
+```php
+use Tak\Liveproto\Network\Client;
+
+use Tak\Liveproto\Utils\Settings;
+
+$settings = new Settings();
+
+/* Telegram Settings */
+$settings->setApiId(5368212);
+$settings->setApiHash('87fb8a7a6dc103f87e2e27a30868ce86');
+
+/* If you want to use MongoDB */
+$settings->setServer('localhost');
+$settings->setUsername('Username');
+$settings->setPassword('Password');
+$settings->setDatabase('DatabaseName');
+
+$client = new Client('YourSessionName','mongodb',$settings);
+```
+
+## Redis
+
+The session is kept in a hash named after your session, very fast but remember to turn on persistence in your Redis server if you do not want to lose the session after a restart
+
+?> Username and password are optional here and the database is the number of the Redis database ( `0` by default )
+
+```php
+use Tak\Liveproto\Network\Client;
+
+use Tak\Liveproto\Utils\Settings;
+
+$settings = new Settings();
+
+/* Telegram Settings */
+$settings->setApiId(5368212);
+$settings->setApiHash('87fb8a7a6dc103f87e2e27a30868ce86');
+
+/* If you want to use Redis */
+$settings->setServer('localhost');
+$settings->setPassword('Password');
+$settings->setDatabase('0');
+
+$client = new Client('YourSessionName','redis',$settings);
+```
+
 ## SQLite
 
 SQLite database is easy to set up and testing
+
+!> The file is read and written by a pure PHP engine, do not open the same file with another SQLite program while your client is running
 
 ```php
 use Tak\Liveproto\Network\Client;
@@ -121,8 +204,9 @@ $client = new Client(null,null,$settings);
 ### Task List
 - [x] Providing infrastructure for adding custom databases by the user
   - [ ] Add it to client settings
-- [ ] Support for various databases
-  - [ ] Postgresql
+- [x] Support for various databases
+  - [x] Postgresql
   - [x] SQLite3
-  - [ ] MongoDB
+  - [x] MongoDB
   - [x] MySQL
+  - [x] Redis

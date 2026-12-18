@@ -6,28 +6,30 @@ namespace Tak\Liveproto\Filters\Filter;
 
 use Tak\Liveproto\Filters\Filter;
 
+use Tak\Liveproto\Utils\Instance;
+
 final class Chats extends Filter {
 	public function __construct(int ...$ids){
 		$this->items = array_filter($ids);
 	}
 	public function apply(object $update) : bool {
-		if($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateBotInlineSend):
+		if(Instance::is($update,'updateBotInlineSend')):
 			return in_array($update->user_id,$this->items);
-		elseif($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateBotInlineQuery):
+		elseif(Instance::is($update,'updateBotInlineQuery')):
 			return in_array($update->user_id,$this->items);
-		elseif($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateBotCallbackQuery):
+		elseif(Instance::is($update,'updateBotCallbackQuery')):
 			return in_array($this->getId($update->peer),$this->items) || in_array($update->user_id,$this->items);
-		elseif($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateInlineBotCallbackQuery):
+		elseif(Instance::is($update,'updateInlineBotCallbackQuery')):
 			return in_array($update->user_id,$this->items);
-		elseif($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateBusinessBotCallbackQuery):
+		elseif(Instance::is($update,'updateBusinessBotCallbackQuery')):
 			return in_array($this->getId($update->message->peer_id),$this->items) || in_array($update->user_id,$this->items);
-		elseif($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateDraftMessage):
+		elseif(Instance::is($update,'updateDraftMessage')):
 			return in_array($this->getId($update->peer),$this->items);
-		elseif($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateStory):
+		elseif(Instance::is($update,'updateStory')):
 			return in_array($this->getId($update->peer),$this->items);
-		elseif($update instanceof \Tak\Liveproto\Tl\Types\Other\UpdateBotPrecheckoutQuery):
+		elseif(Instance::is($update,'updateBotPrecheckoutQuery')):
 			return in_array($update->user_id,$this->items);
-		elseif(isset($update->message) and $update->message instanceof \Tak\Liveproto\Tl\Types\Other\Message):
+		elseif(isset($update->message) and Instance::is($update->message,'message')):
 			return in_array($this->getId($update->message->peer_id),$this->items) || boolval(is_null($update->message->from_id) === false and in_array($this->getId($update->message->from_id),$this->items));
 		endif;
 		return false;

@@ -8,6 +8,10 @@ use Tak\Liveproto\Crypto\Password;
 
 use Tak\Liveproto\Attributes\Type;
 
+use Tak\Liveproto\Utils\Instance;
+
+use Tak\Liveproto\Utils\Tools;
+
 trait Buttons {
 	public function create_reply_markup(
 		? array $keyboard = null,
@@ -159,22 +163,22 @@ trait Buttons {
 		string $platform = 'android',
 		string | int | null | object $chat = null
 	) : mixed {
-		if($message instanceof \Tak\Liveproto\Tl\Types\Other\Message):
+		if(Instance::is($message,'message')):
 			if(is_object($message->reply_markup)):
 				$button = $this->get_button($message->reply_markup,$i,$j,$text,$data,$query,$filter);
 				$peer = $this->get_input_peer($message->peer_id);
-				if($button->type instanceof \Tak\Liveproto\Tl\Types\Other\ButtonTypeDefault):
+				if(Instance::is($button->type,'buttonTypeDefault')):
 					return $this->messages->sendMessage(peer : $peer,message : $button->text,random_id : random_int(PHP_INT_MIN,PHP_INT_MAX));
-				elseif($button->type instanceof \Tak\Liveproto\Tl\Types\Other\InlineButtonTypeUrl):
-					return @file_get_contents($button->type->url);
-				elseif($button->type instanceof \Tak\Liveproto\Tl\Types\Other\InlineButtonTypeUrlAuth):
+				elseif(Instance::is($button->type,'inlineButtonTypeUrl')):
+					return Tools::fetch($button->type->url);
+				elseif(Instance::is($button->type,'inlineButtonTypeUrlAuth')):
 					$result = $this->messages->requestUrlAuth(peer : $peer,msg_id : $message->id,button_id : $button->type->button_id);
-					if($result instanceof \Tak\Liveproto\Tl\Types\Other\UrlAuthResultRequest):
+					if(Instance::is($result,'urlAuthResultRequest')):
 						return $this->messages->acceptUrlAuth(peer : $peer,msg_id : $message->id,button_id : $button->type->button_id,write_allowed : boolval($result->request_write_access),share_phone_number : boolval($result->request_phone_number));
 					else:
 						return $result;
 					endif;
-				elseif($button->type instanceof \Tak\Liveproto\Tl\Types\Other\InlineButtonTypeCallback):
+				elseif(Instance::is($button->type,'inlineButtonTypeCallback')):
 					if($button->type->requires_password):
 						$password = is_null($password) ? (isset($this->load->password) ? $this->load->password : null) : $password;
 						if(is_null($password) === false):
@@ -188,7 +192,7 @@ trait Buttons {
 						$password = null;
 					endif;
 					return $this->messages->getBotCallbackAnswer(peer : $peer,msg_id : $message->id,data : $button->type->data,password : $password);
-				elseif($button->type instanceof \Tak\Liveproto\Tl\Types\Other\ButtonTypeRequestPhone):
+				elseif(Instance::is($button->type,'buttonTypeRequestPhone')):
 					if(is_null($contact) === false):
 						if(isset($contact['phone'],$contact['firstname'])):
 							$contact = $this->inputMediaContact(phone_number : strval($contact['phone']),first_name : strval($contact['firstname']),last_name : strval(isset($contact['lastname']) ? $contact['lastname'] : null),vcard : strval(isset($contact['vcard']) ? $contact['vcard'] : null));
@@ -200,7 +204,7 @@ trait Buttons {
 						$contact = $this->inputMediaContact(phone_number : $me->phone,first_name : $me->first_name,last_name : strval($me->last_name),vcard : strval(null));
 					endif;
 					return $this->messages->sendMedia(peer : $peer,media : $contact,message : $button->text,random_id : random_int(PHP_INT_MIN,PHP_INT_MAX));
-				elseif($button->type instanceof \Tak\Liveproto\Tl\Types\Other\ButtonTypeRequestGeoLocation):
+				elseif(Instance::is($button->type,'buttonTypeRequestGeoLocation')):
 					if(is_null($geo) === false):
 						if(isset($geo['lat'],$geo['long'])):
 							$geo = $this->inputMediaGeoPoint(geo_point : $this->inputGeoPoint(lat : floatval($geo['lat']),long : floatval($geo['long'])));
@@ -211,7 +215,7 @@ trait Buttons {
 						throw new \InvalidArgumentException('The geo argument is required !');
 					endif;
 					return $this->messages->sendMedia(peer : $peer,media : $geo,message : $button->text,random_id : random_int(PHP_INT_MIN,PHP_INT_MAX));
-				elseif($button->type instanceof \Tak\Liveproto\Tl\Types\Other\ButtonTypeRequestPoll):
+				elseif(Instance::is($button->type,'buttonTypeRequestPoll')):
 					if(is_null($poll) === false):
 						if(isset($poll['question'],$poll['answers']) and is_array($poll['answers'])):
 							$media = $this->inputMediaPoll(poll : $this->poll(...$poll,id : random_int(PHP_INT_MIN,PHP_INT_MAX),quiz : boolval($button->type->quiz),hash : 0));
@@ -222,20 +226,20 @@ trait Buttons {
 						throw new \InvalidArgumentException('The poll argument is required !');
 					endif;
 					return $this->messages->sendMedia(peer : $peer,media : $media,message : $button->text,random_id : random_int(PHP_INT_MIN,PHP_INT_MAX));
-				elseif($button->type instanceof \Tak\Liveproto\Tl\Types\Other\ButtonTypeSimpleWebView):
+				elseif(Instance::is($button->type,'buttonTypeSimpleWebView')):
 					$bot = is_int($message->via_bot_id) ? $this->get_input_peer($message->via_bot_id) : $this->get_input_peer($message->peer_id);
 					return $this->messages->requestSimpleWebView(bot : $bot,url : $button->type->url,platform : $platform);
-				elseif($button->type instanceof \Tak\Liveproto\Tl\Types\Other\InlineButtonTypeWebView):
+				elseif(Instance::is($button->type,'inlineButtonTypeWebView')):
 					$bot = is_int($message->via_bot_id) ? $this->get_input_peer($message->via_bot_id) : $peer;
 					return $this->messages->requestWebView(peer : $peer,bot : $bot,url : $button->type->url,platform : $platform);
-				elseif($button->type instanceof \Tak\Liveproto\Tl\Types\Other\ButtonTypeRequestPeer):
+				elseif(Instance::is($button->type,'buttonTypeRequestPeer')):
 					if(is_null($chat) === false):
 						$requested = $this->get_input_peer($chat);
 					else:
 						throw new \InvalidArgumentException('The user argument is required !');
 					endif;
 					return $this->messages->sendBotRequestedPeer(peer : $peer,msg_id : $message->id,button_id : $button->type->button_id,requested_peers : array($requested));
-				elseif($button->type instanceof \Tak\Liveproto\Tl\Types\Other\InlineButtonTypeSwitchInline):
+				elseif(Instance::is($button->type,'inlineButtonTypeSwitchInline')):
 					if($button->type->same_peer):
 						$bot = is_int($message->via_bot_id) ? $this->get_input_peer($message->via_bot_id) : $peer;
 					elseif(is_null($chat) === false):
@@ -246,15 +250,15 @@ trait Buttons {
 					endif;
 					return $this->inline_query(bot : $bot,query : $button->type->query,peer : $peer);
 					# return $this->messages->startBot(bot : $this->get_input_peer($message->via_bot_id),peer : $peer,start_param : $button->type->query,random_id : random_int(PHP_INT_MIN,PHP_INT_MAX));
-				elseif($button->type instanceof \Tak\Liveproto\Tl\Types\Other\InlineButtonTypeGame):
+				elseif(Instance::is($button->type,'inlineButtonTypeGame')):
 					return $this->messages->getBotCallbackAnswer(peer : $peer,msg_id : $message->id,game : true);
-				elseif($button->type instanceof \Tak\Liveproto\Tl\Types\Other\InlineButtonTypeBuy):
+				elseif(Instance::is($button->type,'inlineButtonTypeBuy')):
 					return $this->payments->getPaymentForm(invoice : $this->inputInvoiceMessage(peer : $peer,msg_id : $message->id));
-				elseif($button->type instanceof \Tak\Liveproto\Tl\Types\Other\InlineButtonTypeUserProfile):
+				elseif(Instance::is($button->type,'inlineButtonTypeUserProfile')):
 					return $this->users->getFullUser(id : $this->get_input_user($button->type->user_id));
-				elseif($button->type instanceof \Tak\Liveproto\Tl\Types\Other\InlineButtonTypeCopy):
+				elseif(Instance::is($button->type,'inlineButtonTypeCopy')):
 					return $button->type->copy_text;
-				elseif($button->type instanceof \Tak\Liveproto\Tl\Types\Other\InlineButtonTypeDisabled):
+				elseif(Instance::is($button->type,'inlineButtonTypeDisabled')):
 					throw new \Exception('This button is disabled and cannot be clicked !');
 				else:
 					throw new \Exception('Unsupported button type !');
@@ -278,7 +282,7 @@ trait Buttons {
 		$index = (is_null($i) === false and is_null($j)) ? $i : null;
 		$x = 0;
 		$y = 0;
-		if($reply_markup instanceof \Tak\Liveproto\Tl\Types\Other\ReplyKeyboardMarkup or $reply_markup instanceof \Tak\Liveproto\Tl\Types\Other\ReplyInlineMarkup):
+		if(Instance::is($reply_markup,'replyKeyboardMarkup','replyInlineMarkup')):
 			foreach($reply_markup->rows as $row):
 				foreach($row->buttons as $button):
 					if(is_null($index) === false and $index === ($x + $y)):
@@ -287,9 +291,9 @@ trait Buttons {
 						return $button;
 					elseif(is_null($text) === false and $button->text === $text):
 						return $button;
-					elseif(is_null($data) === false and $button->type instanceof \Tak\Liveproto\Tl\Types\Other\InlineButtonTypeCallback and $button->type->data === $data):
+					elseif(is_null($data) === false and Instance::is($button->type,'inlineButtonTypeCallback') and $button->type->data === $data):
 						return $button;
-					elseif(is_null($query) === false and $button->type instanceof \Tak\Liveproto\Tl\Types\Other\InlineButtonTypeSwitchInline and $button->type->query === $query):
+					elseif(is_null($query) === false and Instance::is($button->type,'inlineButtonTypeSwitchInline') and $button->type->query === $query):
 						return $button;
 					elseif(is_null($filter) === false and $filter($button)):
 						return $button;

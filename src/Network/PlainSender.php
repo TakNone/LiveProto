@@ -6,7 +6,13 @@ namespace Tak\Liveproto\Network;
 
 use Tak\Liveproto\Errors\Security;
 
+use Tak\Liveproto\Errors\NetworkError;
+
 use Tak\Liveproto\Utils\Binary;
+
+use Tak\Liveproto\Utils\Settings;
+
+use Tak\Asyncio\Errors\TimeoutError;
 
 final class PlainSender {
 	public function __construct(protected object $transport,private readonly object $session){
@@ -21,7 +27,11 @@ final class PlainSender {
 		$this->transport->send($writer->read());
 	}
 	public function receive() : object {
-		$body = $this->transport->receive();
+		try {
+			$body = $this->transport->receive(floatval(Settings::envGuess('HANDSHAKE_TIMEOUT',15)));
+		} catch(TimeoutError $error){
+			throw new NetworkError('The server did not answer the handshake in time !',true,$error);
+		}
 		$reader = new Binary();
 		$reader->write($body);
 		$authKeyId = $reader->readLong();

@@ -12,17 +12,21 @@ use Tak\Liveproto\Errors\Security;
 
 use Tak\Liveproto\Errors\TransportError;
 
+use Tak\Liveproto\Errors\NetworkError;
+
 use Tak\Liveproto\Utils\Binary;
 
 use Tak\Liveproto\Utils\Helper;
 
 use Tak\Liveproto\Utils\Logging;
 
+use Tak\Liveproto\Utils\Memory;
+
 use Tak\Liveproto\Utils\Settings;
 
-use Tak\Liveproto\Tl\All;
-
 use Tak\Liveproto\Tl\MTRequest;
+
+use Tak\Liveproto\Tl\Schema;
 
 use Tak\Liveproto\Parser\Tl;
 
@@ -32,13 +36,23 @@ use Tak\Liveproto\Enums\MTProtoKeepAlive;
 
 use Tak\Asyncio\TimeoutCancellation;
 
+use Tak\Asyncio\DeferredCancellation;
+
+use Tak\Asyncio\Errors\TimeoutError;
+
 use Tak\Asyncio\Sync\Mutex;
+
+use Tak\Asyncio\Sync\Event;
 
 use Tak\Asyncio\Loop;
 
 use RuntimeException;
 
 use Throwable;
+
+use Closure;
+
+use function Tak\Asyncio\delay;
 
 final class Sender {
 	protected readonly object $load;
@@ -48,8 +62,20 @@ final class Sender {
 	private array $received = array();
 	private array $queue = array();
 	protected Mutex $mutex;
+	private Mutex $renewal;
 	private string $receiveLoop;
 	private int $maxQueueLength;
+	private bool $online = true;
+	private bool $pinged = false;
+	private int $attempts = 0;
+	private int $refused = 0;
+	private int $epoch = 0;
+	private bool $restoring = false;
+	private bool $alive = false;
+	private ? Throwable $failure = null;
+	private int $interval;
+	private Event $wanted;
+	private DeferredCancellation $closing;
 
 	public const UPDATES = array(0xe317af7e,0x313bc7f8,0x4d6deea5,0x78d4dec1,0x725b04c3,0x74ae4240,0x9015e101);
 
@@ -57,11 +83,15 @@ final class Sender {
 	public const BY_IDENTIFIERS = 'identifier';
 	public const BY_SEQ_NO = 'sequence';
 
-	public function __construct(protected object $transport,private readonly object $session,private object $handler,private readonly MTProtoKeepAlive $keepAlive){
+	public function __construct(protected object $transport,private readonly object $session,private object $handler,private readonly MTProtoKeepAlive $keepAlive,private readonly ? Closure $restore = null){
 		$this->load = $session->load();
 		$session->reset();
 		$this->mutex = new Mutex;
+		$this->renewal = new Mutex;
+		$this->wanted = new Event;
+		$this->closing = new DeferredCancellation;
 		$this->maxQueueLength = intval(Settings::envGuess('MAX_QUEUE_LENGTH',1000));
+		$this->interval = max(1,intval(Settings::envGuess('PING_INTERVAL',60)));
 		$this->receiveLoop = strval(null);
 		$this->receiveLoop = Loop::defer($this->receivePacket(...));
 		Loop::setErrorHandler($this->errors(...));
@@ -69,7 +99,7 @@ final class Sender {
 	}
 	public function send(MTRequest $request) : void {
 		if($this->keepAlive === MTProtoKeepAlive::HTTP_LONG_POLL):
-			$httpWait = new MTRequest('types.httpWait');
+			$httpWait = new MTRequest('types.httpWait',resend : false);
 			$httpRequest = $httpWait->withParameters(max_delay : Settings::envGuess('HTTP_MAX_DELAY',1000),wait_after : Settings::envGuess('HTTP_WAIT_AFTER',200),max_wait : Settings::envGuess('HTTP_MAX_WAIT',2000));
 			Loop::queue($this->sendContainer(...),$request,$httpRequest);
 		else:
@@ -81,7 +111,7 @@ final class Sender {
 		$acks = array_unique($this->pendingAcks);
 		$elapsed = intval(time() - $this->lastAckTime);
 		if($acks and ($force or count($acks) >= 0x10 or $elapsed >= 60)):
-			$msgsAck = new MTRequest('types.msgsAck',contentRelated : false);
+			$msgsAck = new MTRequest('types.msgsAck',contentRelated : false,resend : false);
 			$ackRequest = $msgsAck->withParameters(msg_ids : $acks);
 			$ackRequest->getDeferred()->complete();
 			$this->send($ackRequest);
@@ -92,36 +122,62 @@ final class Sender {
 	# https://core.telegram.org/mtproto/service_messages#containers #
 	public function sendContainer(MTRequest ...$requests) : void {
 		# msg_container#73f1f8dc messages:vector<message> = MessageContainer; #
-		if(empty($requests) === false):
+		if($this->online === false):
+			foreach($requests as $request):
+				if($request->resend):
+					$this->queue[strval($request)] = $request;
+				endif;
+			endforeach;
+			$this->wanted->set();
+		elseif(empty($requests) === false):
 			$container = new Binary(true);
 			$container->writeInt(0x73f1f8dc);
 			$container->writeInt(count($requests));
 			foreach($requests as $request):
 				$message_id = is_null($request->messageId) ? $this->session->getNewMsgId() : $request->messageId;
 				$this->queue[strval($request)] = $request;
-				$sequence = $this->session->generateSequence($request->contentRelated);
+				$sequence = is_null($request->sequence) ? $this->session->generateSequence($request->contentRelated) : $request->sequence;
 				$container->write($request->toMessage($message_id,$sequence));
 			endforeach;
-			$mtRequest = new MTRequest($container,contentRelated : false);
+			$mtRequest = new MTRequest($container,contentRelated : false,resend : false);
 			$this->sendPacket($mtRequest);
 		endif;
 	}
 	public function sendPacket(MTRequest $request) : void {
-		$message_id = is_null($request->messageId) ? $this->session->getNewMsgId() : $request->messageId;
-		$sequence = is_null($request->sequence) ? $this->session->generateSequence($request->contentRelated) : $request->sequence;
-		$data = $this->composePlainMessage(request : $request,salt : $this->getFreshFutureSalt(renew : $request->keepOldSalt === false),session_id : $this->load->id,message_id : $message_id,sequence : $sequence);
-		$message = $this->encryptMTProtoMessage(data : $data,version : 2);
-		$request->messageId = $message_id;
-		$this->queue[strval($request)] = $request;
-		Logging::log('Send Packet','Request : '.strval($request->getBinary()).' , Packet length : '.strlen($message).' , Message ID : '.$message_id.' , Sequence : '.$sequence.' , Identifier Type : '.var_export($request->identifier,true));
+		$epoch = null;
 		try {
-			$this->transport->send($message);
-		} catch(RuntimeException $error){
+			if($this->online or $request->resend):
+				$this->queue[strval($request)] = $request;
+			endif;
+			if($this->online === false):
+				$this->wanted->set();
+				return;
+			endif;
+			$salt = $this->getFreshFutureSalt(renew : $request->keepOldSalt === false);
+			$message_id = is_null($request->messageId) ? $this->session->getNewMsgId() : $request->messageId;
+			$sequence = is_null($request->sequence) ? $this->session->generateSequence($request->contentRelated) : $request->sequence;
+			$data = $this->composePlainMessage(request : $request,salt : $salt,session_id : $this->load->id,message_id : $message_id,sequence : $sequence);
+			$message = $this->encryptMTProtoMessage(data : $data,version : 2);
+			$request->messageId = $message_id;
+			Logging::log('Send Packet','Request : '.strval($request->getBinary()).' , Packet length : '.strlen($message).' , Message ID : '.$message_id.' , Sequence : '.$sequence.' , Identifier Type : '.var_export($request->identifier,true));
+			if($this->online):
+				$epoch = $this->epoch;
+				$this->transport->send($message);
+			else:
+				$this->wanted->set();
+			endif;
+		} catch(NetworkError $error){
 			Logging::log('Connection Error',$error->getMessage(),E_ERROR);
-			$this->close();
-			$request->getDeferred(lazyInit : false)?->error($error);
+			if(is_null($epoch)):
+				unset($this->queue[strval($request)]);
+				$request->getDeferred(lazyInit : false)?->error($error);
+			elseif($epoch === $this->epoch):
+				$this->failure = $error;
+				$this->interrupt();
+			endif;
 		} catch(Throwable $error){
 			Logging::log('Send Packet',$error->getMessage(),E_WARNING);
+			unset($this->queue[strval($request)]);
 			$request->getDeferred(lazyInit : false)?->error($error);
 		}
 	}
@@ -178,7 +234,11 @@ final class Sender {
 	public function receive(MTRequest $request) : mixed {
 		$future = $request->getDeferred()->getFuture();
 		$cancellation = $request->timeout > 0 ? new TimeoutCancellation($request->timeout) : $request->cancellation;
-		return $future->await($cancellation);
+		try {
+			return $future->await($cancellation);
+		} finally {
+			unset($this->queue[strval($request)]);
+		}
 	}
 	public function receivedLoop() : void {
 		$lock = $this->mutex->acquire();
@@ -196,9 +256,7 @@ final class Sender {
 										$this->handler->saveAccessHash($object->result);
 									endif;
 									if(isset($object->result->vector) and is_callable($object->result->vector)):
-										$constructor = $request->getConstructor();
-										$comments = Tl::parseDocComment($constructor);
-										$return = Tl::parseType($comments['return']);
+										$return = Tl::parseType($request->getConstructor()->getType());
 										$object->result = call_user_func($object->result->vector,$return['type'],true);
 									endif;
 									if(isset($object->result->bool) and is_callable($object->result->bool)):
@@ -228,41 +286,178 @@ final class Sender {
 		$request->keepOldSalt || $this->httpLongPoll();
 	}
 	public function receivePacket() : void {
-		$closure = function(string $result) : void {
-			$plain = $this->decryptMTProtoMessage(data : $result,version : 2);
-			list($reader,$salt,$session_id,$message_id,$sequence) = $this->decomposePlainMessage($plain);
-			if($session_id !== $this->load->id):
-				Logging::log('Receive Packet','Server replied with a wrong session id !',E_ERROR);
-			endif;
-			if($message_id % 2 !== 1):
-				Logging::log('Receive Packet','Server sent an even message id !',E_ERROR);
-			endif;
+		$closure = function(string $result,int $epoch) : void {
 			try {
+				$plain = $this->decryptMTProtoMessage(data : $result,version : 2);
+				$this->alive = true;
+				$this->pinged = false;
+				$this->attempts = 0;
+				$this->refused = 0;
+				list($reader,$salt,$session_id,$message_id,$sequence) = $this->decomposePlainMessage($plain);
+				if($session_id !== $this->load->id):
+					Logging::log('Receive Packet','Server replied with a wrong session id !',E_ERROR);
+				endif;
+				if($message_id % 2 !== 1):
+					Logging::log('Receive Packet','Server sent an even message id !',E_ERROR);
+				endif;
 				$this->processMessage($reader,$message_id,$sequence);
+			} catch(Security $error){
+				Logging::log('Security',$error->getMessage(),E_ERROR);
+				if($epoch === $this->epoch):
+					$this->interrupt();
+				endif;
 			} catch(Throwable $error){
 				Logging::log('Process Message',$error->getMessage(),E_WARNING);
 			}
-			$this->receivedLoop();
-			$this->gcCleanup();
+			try {
+				$this->receivedLoop();
+				$this->gcCleanup();
+			} catch(Throwable $error){
+				Logging::log('Receive Packet',$error->getMessage(),E_WARNING);
+			}
 		};
 		while(isset($this->receiveLoop)):
 			try {
-				$body = $this->transport->receive();
-				Loop::queue($closure,$body);
+				if($this->online === false):
+					$this->recover();
+					continue;
+				endif;
+				$body = $this->transport->receive($this->pinged ? min($this->interval,15) : $this->interval);
+				if($body !== strval(null)):
+					Loop::queue($closure,$body,$this->epoch);
+				endif;
+			} catch(TimeoutError $error){
+				if($this->pinged):
+					$this->failure = new NetworkError('The server has not answered the ping , the connection is stalled !',true,$error);
+					Logging::log('Connection Error',$this->failure->getMessage(),E_ERROR);
+					$this->interrupt();
+				else:
+					$waiting = array_filter($this->queue,fn(MTRequest $request) : bool => $request->resend and $request->getDeferred(lazyInit : false)?->isComplete() === false);
+					$this->pinged = boolval($this->keepAlive === MTProtoKeepAlive::PING_PONG or empty($waiting) === false);
+					Loop::queue($this->keepAlive(...),$this->pinged);
+				endif;
+			} catch(TransportError $error){
+				Logging::log('Transport Error',strval($error),E_ERROR);
+				$this->failure = $error;
+				$this->refused++;
+				if($this->refused >= 3 or in_array($error->getCode(),array(403,444))):
+					$this->abandon($error);
+				endif;
+				$this->attempts = max($this->attempts,$error->getCode() === 429 ? 5 : 1);
+				$this->interrupt();
 			} catch(Security $error){
 				Logging::log('Security',$error->getMessage(),E_NOTICE);
-			} catch(TransportError $error){
-				Logging::log('Transport Error',$error->getMessage(),E_ERROR);
-			} catch(RuntimeException $error){
-				Logging::log('Connection Error',$error->getMessage(),E_ERROR);
-				$this->close();
+				$this->failure = $error;
+				$this->interrupt();
 			} catch(Throwable $error){
-				Logging::log('Receive Packet',$error->getMessage(),E_WARNING);
-				$this->sendAcknowledgement(force : true);
-				$this->ping();
-				$this->httpLongPoll();
+				if(isset($this->receiveLoop)):
+					Logging::log('Connection Error',$error->getMessage(),E_ERROR);
+					$this->failure = NetworkError::from($error);
+					$this->interrupt();
+				endif;
 			}
 		endwhile;
+	}
+	private function keepAlive(bool $ping) : void {
+		try {
+			$this->sendAcknowledgement(force : true);
+			if($ping):
+				$this->ping(force : true);
+			endif;
+			$this->httpLongPoll();
+		} catch(Throwable $error){
+			Logging::log('Live',$error->getMessage(),E_WARNING);
+		}
+	}
+	private function interrupt() : void {
+		if($this->online):
+			$this->online = false;
+			$this->pinged = false;
+			$this->transport->close();
+		endif;
+	}
+	private function abandon(Throwable $error) : void {
+		$queue = $this->queue;
+		$this->queue = array();
+		$this->received = array();
+		foreach($queue as $request):
+			$request->getDeferred(lazyInit : false)?->error($error);
+		endforeach;
+	}
+	private function recover() : void {
+		$this->pendingAcks = array();
+		$this->queue = array_filter($this->queue,fn(MTRequest $request) : bool => $request->resend);
+		$eager = boolval($this->keepAlive !== MTProtoKeepAlive::NONE and $this->session->settings->autoReconnect);
+		$limit = max(1,intval(Settings::envGuess('RECONNECT_MAX_DELAY',30)));
+		$tries = max(1,intval(Settings::envGuess('CONNECT_ATTEMPTS',4)));
+		while(isset($this->receiveLoop)):
+			try {
+				if($this->attempts >= $tries and ($eager === false or $this->alive === false)):
+					$this->abandon($this->failure ?? new NetworkError('The connection could not be established !'));
+				endif;
+				if($eager === false and empty($this->queue)):
+					$this->wanted->clear();
+					$this->wanted->wait(cancellation : $this->closing);
+					$this->attempts = 0;
+					continue;
+				endif;
+				if($this->attempts > 0):
+					$wait = min($limit,0.25 * (2 ** min($this->attempts,10))) * (0.8 + mt_rand() / mt_getrandmax() * 0.4);
+					Logging::log('Sender','Reconnecting in '.round($wait,2).' seconds ( attempt '.$this->attempts.' )',E_NOTICE);
+					delay($wait,$this->closing);
+				endif;
+				$this->attempts++;
+				$this->expire();
+				$this->transport->connect();
+				if(isset($this->receiveLoop) === false):
+					$this->transport->close();
+					return;
+				endif;
+				$this->online = true;
+				$this->pinged = false;
+				$this->epoch++;
+				Logging::log('Sender','Reconnected !',E_NOTICE);
+				Loop::queue($this->resume(...),$this->epoch);
+				return;
+			} catch(Throwable $error){
+				if(isset($this->receiveLoop) === false):
+					return;
+				endif;
+				$this->failure = $error = NetworkError::from($error);
+				Logging::log('Connection Error',$error->getMessage(),E_ERROR);
+				if($error->recoverable === false):
+					$this->abandon($error);
+					$this->attempts = max($this->attempts,10);
+				endif;
+			}
+		endwhile;
+	}
+	private function expire() : void {
+		$now = $this->session->getServerTime();
+		foreach($this->queue as $hash => $request):
+			if(is_null($request->messageId) === false and $now - ($request->messageId >> 32) > 270):
+				unset($this->queue[$hash]);
+				$request->getDeferred(lazyInit : false)?->error(new NetworkError('The connection was lost for too long and the result of the request is unknown !'));
+			endif;
+		endforeach;
+	}
+	private function resume(int $epoch) : void {
+		if($this->restoring === false and is_null($this->restore) === false and $this->keepAlive !== MTProtoKeepAlive::HTTP_LONG_POLL):
+			$this->restoring = true;
+			try {
+				call_user_func($this->restore);
+			} catch(Throwable $error){
+				Logging::log('Sender','Restoring the connection failed : '.$error->getMessage(),E_WARNING);
+			} finally {
+				$this->restoring = false;
+			}
+		endif;
+		if($epoch === $this->epoch and $this->online):
+			$requests = array_filter($this->queue,fn(MTRequest $request) : bool => $request->resend and $request->getDeferred(lazyInit : false)?->isComplete() !== true);
+			uasort($requests,fn(MTRequest $a,MTRequest $b) : int => ($a->messageId ?? PHP_INT_MAX) <=> ($b->messageId ?? PHP_INT_MAX));
+			Logging::log('Sender','Resending '.count($requests).' pending requests',E_NOTICE);
+			array_map($this->send(...),$requests);
+		endif;
 	}
 	public function decryptMTProtoMessage(string $data,int $version) : string {
 		$reader = new Binary();
@@ -272,7 +467,7 @@ final class Sender {
 		endif;
 		$remoteAuthKeyId = $reader->readLong();
 		if($remoteAuthKeyId !== $this->load->auth_key->id):
-			Logging::log('Decode Message','Server replied with an invalid auth key !',E_ERROR);
+			throw new Security('Server replied with an invalid auth key !');
 		endif;
 		$msgKey = $reader->read(16);
 		if($version === 1):
@@ -281,6 +476,7 @@ final class Sender {
 			list($key,$iv) = Helper::keyCalculate($this->load->auth_key->key,$msgKey,false);
 		endif;
 		$cipher = $reader->read();
+		$cipher = substr($cipher,0,strlen($cipher) - strlen($cipher) % 16);
 		$plain = Aes::decrypt($cipher,$key,$iv);
 		if($version === 1):
 			$ourKey = sha1($plain,true);
@@ -290,7 +486,7 @@ final class Sender {
 			$ourKey = substr($ourKey,8,16);
 		endif;
 		if($msgKey !== $ourKey):
-			Logging::log('Decode Message','Received msg key does not match with expected one !',E_ERROR);
+			throw new Security('Received msg key does not match with expected one !');
 		endif;
 		return strval($plain);
 	}
@@ -307,9 +503,9 @@ final class Sender {
 		return array($mtResponse->binary,$salt,$session_id,$mtResponse->messageId,$mtResponse->sequence);
 	}
 	public function processMessage(Binary $reader,int $message_id,int $sequence) : void {
-		$object = strval($reader);
 		$constructorId = $reader->readInt();
-		Logging::log('Process Message',(class_exists($object) ? 'Object : '.$object : 'Constructor Number : 0x'.dechex($constructorId)).' , Message ID : '.$message_id.' , Sequence : '.$sequence);
+		$object = Schema::find($constructorId)?->name;
+		Logging::log('Process Message',(is_null($object) ? 'Constructor Number : 0x'.dechex($constructorId) : 'Object : '.$object).' , Message ID : '.$message_id.' , Sequence : '.$sequence);
 		# pong#347773c5 msg_id:long ping_id:long = Pong; #
 		if($constructorId == 0x347773c5):
 			$msg_id = $reader->readLong();
@@ -495,26 +691,38 @@ final class Sender {
 			$this->sendAcknowledgement();
 		endif;
 	}
-	public function getFutureSalts() : array {
+	public function getFutureSalts(bool $request = true) : array {
 		$valid_since = strtotime('+ 36 hours');
 		$valid_until = max($this->load->salt_valid_until,strtotime('+ 1 minute'));
 		$this->salts = array_filter($this->salts,fn(object $salt) : bool => $salt->valid_since <= $valid_since and $salt->valid_until >= $valid_until);
-		if(count($this->salts) <= Settings::envGuess('MIN_VALID_SALTS',0x0)):
+		if($request and count($this->salts) <= Settings::envGuess('MIN_VALID_SALTS',0x0)):
 			Logging::log('Future Salts','Requesting new future salts from server ...');
 			$getSalts = new MTRequest('functions.getFutureSalts',keepOldSalt : true);
 			$getSaltsRequest = $getSalts->withParameters(num : Settings::envGuess('FUTURE_SALTS_COUNT',0x20));
 			$salts = $this($getSaltsRequest);
 			$this->salts = array_merge($this->salts,$salts);
-			return $this->getFutureSalts();
+			return $this->getFutureSalts(request : false);
 		endif;
 		return $this->salts;
 	}
 	public function getFreshFutureSalt(bool $renew = true) : int {
 		if($renew and $this->load->salt_valid_until < strtotime('+ 1 minute')):
-			$salts = $this->getFutureSalts();
-			$future_salt = reset($salts);
-			list($this->load->salt,$this->load->salt_valid_until) = array($future_salt->salt,$future_salt->valid_until);
-			Logging::log('Fresh Future Salt','A new futures salt replaced the previous one , valid for up to '.intval($future_salt->valid_until - time()).' seconds');
+			$lock = $this->renewal->acquire();
+			try {
+				if($this->load->salt_valid_until < strtotime('+ 1 minute')):
+					$salts = $this->getFutureSalts();
+					if(empty($salts)):
+						$this->load->salt_valid_until = strtotime('+ 5 minutes');
+						Logging::log('Fresh Future Salt','The server did not offer a usable future salt , keeping the current one',E_NOTICE);
+					else:
+						$future_salt = reset($salts);
+						list($this->load->salt,$this->load->salt_valid_until) = array($future_salt->salt,$future_salt->valid_until);
+						Logging::log('Fresh Future Salt','A new futures salt replaced the previous one , valid for up to '.intval($future_salt->valid_until - time()).' seconds');
+					endif;
+				endif;
+			} finally {
+				$lock->release();
+			}
 		endif;
 		return $this->load->salt;
 	}
@@ -543,18 +751,18 @@ final class Sender {
 			return false;
 		endif;
 	}
-	public function ping() : void {
-		if(isset($this->receiveLoop) and $this->keepAlive === MTProtoKeepAlive::PING_PONG):
+	public function ping(bool $force = false) : void {
+		if(isset($this->receiveLoop) and ($force or $this->keepAlive === MTProtoKeepAlive::PING_PONG)):
 			Logging::log('Live','Ping ...');
-			$ping = new MTRequest('functions.pingDelayDisconnect');
-			$pingRequest = $ping->withParameters(ping_id : Helper::generateRandomLong(),disconnect_delay : 75);
+			$ping = new MTRequest('functions.pingDelayDisconnect',resend : false);
+			$pingRequest = $ping->withParameters(ping_id : Helper::generateRandomLong(),disconnect_delay : $this->interval + 15);
 			$this->sendPacket($pingRequest);
 		endif;
 	}
 	public function httpLongPoll() : void {
 		if(isset($this->receiveLoop) and $this->keepAlive === MTProtoKeepAlive::HTTP_LONG_POLL):
 			Logging::log('Live','Http Wait ...');
-			$httpWait = new MTRequest('types.httpWait');
+			$httpWait = new MTRequest('types.httpWait',resend : false);
 			$httpRequest = $httpWait->withParameters(max_delay : 0,wait_after : 0,max_wait : 75 * 1000);
 			$this->sendPacket($httpRequest);
 		endif;
@@ -564,19 +772,18 @@ final class Sender {
 		return array_key_first($filtered);
 	}
 	public function gcCleanup() : void {
-		/*
-		 * TODO : Let's try not to remove those who are waiting to receive a response from the queue
-		 *
-		 * $filtered = array_filter($this->queue,fn(MTRequest $request) : bool => is_null($request->getDeferred(false)));
-		 */
 		$before = count($this->queue);
 		$this->queue = array_filter($this->queue,fn(MTRequest $request) : bool => $request->getDeferred(lazyInit : false)?->isComplete() == false);
-		$this->queue = array_slice(array : $this->queue,offset : - $this->maxQueueLength,preserve_keys : true);
+		$overflow = array_slice(array : $this->queue,offset : 0,length : max(0,count($this->queue) - $this->maxQueueLength),preserve_keys : true);
+		foreach($overflow as $hash => $request):
+			unset($this->queue[$hash]);
+			$request->getDeferred(lazyInit : false)?->error(new NetworkError('The request was dropped because the queue of pending requests is full !'));
+		endforeach;
 		$after = count($this->queue);
 		if($before - $after > 0):
 			Logging::log('Garbage Collection','Cleanup : '.strval($before - $after));
-			gc_collect_cycles();
 		endif;
+		Memory::cleanup();
 	}
 	public function errors(Throwable $error) : never {
 		Logging::log('Sender',$error->getMessage(),E_ERROR);
@@ -585,12 +792,10 @@ final class Sender {
 	public function close() : void {
 		if(isset($this->receiveLoop)):
 			unset($this->receiveLoop);
-			$queue = $this->queue;
-			$this->queue = array();
-			$this->received = array();
-			foreach($queue as $request):
-				$request->getDeferred(lazyInit : false)?->error(new RuntimeException('The connection was closed before a response was received !'));
-			endforeach;
+			$this->online = false;
+			$this->abandon(new NetworkError('The connection was closed before a response was received !',false));
+			$this->closing->cancel();
+			$this->wanted->set();
 			Logging::log('Sender','Closed !',E_WARNING);
 		endif;
 	}

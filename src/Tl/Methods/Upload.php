@@ -10,6 +10,8 @@ use Tak\Liveproto\Utils\Logging;
 
 use Tak\Liveproto\Utils\Binary;
 
+use Tak\Liveproto\Enums\TransferKind;
+
 use Tak\Liveproto\Crypto\Aes;
 
 use function Tak\Asyncio\async;
@@ -143,7 +145,7 @@ trait Upload {
 	) : object {
 		$generator = $this->upload_chunks($size,$dc_id,$progresscallback,$key,$iv);
 		while($generator->valid()):
-			$buffer = call_user_func($lambda,$generator->value(),$generator->key());
+			$buffer = call_user_func($lambda,$generator->current(),$generator->key());
 			$generator->send($buffer);
 		endwhile;
 		return $generator->getReturn();

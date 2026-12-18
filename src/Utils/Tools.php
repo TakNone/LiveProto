@@ -8,7 +8,7 @@ use function Tak\Asyncio\ByteStream\getStdin;
 
 use function Tak\Asyncio\ByteStream\getStdout;
 
-defined('STDOUT') || define('STDOUT',fopen('php://stdout','wb'));
+use function Tak\Asyncio\Http\get;
 
 abstract class Tools {
 	static public function readLine(? string $prompt = null,? object $cancellation = null) : string {
@@ -26,6 +26,19 @@ abstract class Tools {
 			Logging::log('Tools',$error->getMessage(),E_WARNING);
 		}
 		return strval(array_shift($lines));
+	}
+	static public function fetch(string $url,mixed ...$options) : string | false {
+		try {
+			$response = get($url,...$options);
+			if($response->isOk()):
+				return $response->read();
+			else:
+				Logging::log('Tools','The request to '.$url.' was answered with the status '.$response->getStatus(),E_WARNING);
+			endif;
+		} catch(\Throwable $error){
+			Logging::log('Tools',$error->getMessage(),E_WARNING);
+		}
+		return false;
 	}
 	static public function snakeTocamel(string $str) : string {
 		return str_replace('_',strval(null),ucwords($str,'_'));
@@ -163,12 +176,13 @@ abstract class Tools {
 		endif;
 	}
 	static public function cli_supports_ansi() : bool {
+		$stdout = fopen('php://stdout','wb');
 		if(function_exists('stream_isatty')):
-			if(@stream_isatty(STDOUT) === false) return false;
+			if(@stream_isatty($stdout) === false) return false;
 		endif;
 		if(DIRECTORY_SEPARATOR === chr(92)):
 			if(function_exists('sapi_windows_vt100_support')):
-				@sapi_windows_vt100_support(STDOUT,true);
+				@sapi_windows_vt100_support($stdout,true);
 			endif;
 		endif;
 		return true;
@@ -223,6 +237,15 @@ abstract class Tools {
 		 * Max length 64
 		 */
 		return boolval(preg_match('/^[\p{L}_][\p{L}\p{N}_\$]{0,63}$/u',$name));
+	}
+	static public function is_valid_postgresql_identifier_unicode(string $name) : bool {
+		return boolval(preg_match('/^[\p{L}_][\p{L}\p{N}_\$]*$/u',$name) and strlen($name) <= 55);
+	}
+	static public function is_valid_mongodb_identifier_unicode(string $name) : bool {
+		return boolval(preg_match('/^[\p{L}_][\p{L}\p{N}_]{0,63}$/u',$name));
+	}
+	static public function is_valid_redis_identifier_unicode(string $name) : bool {
+		return boolval(preg_match('/^[\p{L}\p{N}_\$]{1,64}$/u',$name));
 	}
 	static public function base64_url_encode(string $string) : string {
 		return rtrim(strtr(base64_encode($string),chr(43).chr(47),chr(45).chr(95)),chr(61));

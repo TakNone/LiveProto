@@ -12,8 +12,6 @@ use Tak\Liveproto\Network\TcpClient;
 
 use Tak\Liveproto\Network\Protocols\TcpPaddedIntermediate;
 
-use Tak\Liveproto\Utils\Logging;
-
 final class TcpObfuscated {
 	private TcpPaddedIntermediate $protocol;
 	protected Obfuscation $obfuscation;
@@ -30,7 +28,7 @@ final class TcpObfuscated {
 		$tcpObfuscation = new class($tcpClient,$this->obfuscation){
 			public function __construct(protected object $tcpClient,protected Obfuscation $obfuscation){
 			}
-			public function read(int $size,int $timeout = 60) : string {
+			public function read(int $size,? int $timeout = null) : string {
 				return $this->obfuscation->decrypt($this->tcpClient->read(size : $size,timeout : $timeout));
 			}
 		};

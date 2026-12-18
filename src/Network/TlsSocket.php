@@ -6,9 +6,7 @@ namespace Tak\Liveproto\Network;
 
 use Tak\Liveproto\Utils\Helper;
 
-use Tak\Liveproto\Utils\Logging;
-
-use Tak\Asyncio\Socket\StreamSocket;
+use Tak\Asyncio\Socket\Connection;
 
 final class TlsSocket {
 	public const HEADER_LENGTH = 0x5;
@@ -17,67 +15,49 @@ final class TlsSocket {
 	private string $buffer;
 	private bool $isFirst = true;
 
-	public function __construct(private StreamSocket $socket){
-		if($socket->isClosed()):
-			throw new \RuntimeException('Proxy closed the connection after TLS handshake');
-		else:
-			$this->buffer = strval(null);
-		endif;
+	public function __construct(private Connection $connection){
+		$this->buffer = strval(null);
 	}
-	public function readexactly(int $size,int $timeout = -1) : string {
-		$result = strval(null);
-		while($size > strlen($result)):
-			if($this->socket->isClosed()):
-				throw new \RuntimeException('Connection closed');
-			else:
-				$buffer = $this->socket->read($size - strlen($result),$timeout);
-				if(is_string($buffer) and strlen($buffer) > 0):
-					$result .= $buffer;
-				else:
-					$this->socket->close();
-					throw new \RuntimeException('Connection closed by remote host ( EOF ) !');
-				endif;
-			endif;
-		endwhile;
-		return $result;
-	}
-	private function recordTls(int $timeout = -1) : void {
-		Logging::log('Tls Handshake','TLS recording started ...');
-		$header = $this->readexactly(self::HEADER_LENGTH,$timeout);
-		$size = Helper::unpack('n',substr($header,0x3,0x2));
-		$read = $this->readexactly($size,$timeout);
+	private function recordTls(? float $timeout = null) : void {
+		do {
+			$header = $this->connection->read(self::HEADER_LENGTH,$timeout);
+			$size = Helper::unpack('n',substr($header,0x3,0x2));
+			$read = $this->connection->read($size,$timeout);
+		} while(ord($header[0]) !== 0x17);
 		$this->buffer .= $read;
-		Logging::log('Tls Handshake','A data of length '.strlen($read).' was obtained from recording TLS');
 	}
-	public function __call(string $name,array $arguments) : mixed {
-		if($name === 'write'):
-			list($data) = $arguments;
-			for($offset = 0; $offset < strlen($data); $offset += self::LIMIT_SIZE):
-				$chunk = substr($data,$offset,self::LIMIT_SIZE);
-				$message = pack('C3',0x17,0x3,0x3).pack('n',strlen($chunk)).$chunk;
-				if($this->isFirst):
-					$this->socket->write(pack('C6',0x14,0x3,0x3,0x0,0x1,0x1).$message);
-					$this->isFirst = false;
-				else:
-					$this->socket->write($message);
-				endif;
-				Logging::log('Tls Handshake','A message of length '.strlen($message).' and TLS header was sent');
-			endfor;
-			return null;
-		elseif($name === 'read'):
-			list($length,$timeout) = $arguments;
-			while(strlen($this->buffer) < $length):
-				$this->recordTls($timeout);
-			endwhile;
-			$content = substr($this->buffer,0,$length);
-			$this->buffer = substr($this->buffer,$length);
-			if(empty($this->buffer) === false):
-				Logging::log('Tls Handshake','A buffer of length '.strlen($this->buffer).' bytes remains');
-			endif;
-			return $content;
-		else:
-			return $this->socket->$name(...$arguments);
+	public function write(string $data,? float $timeout = null) : void {
+		$message = strval(null);
+		for($offset = 0; $offset < strlen($data); $offset += self::LIMIT_SIZE):
+			$chunk = substr($data,$offset,self::LIMIT_SIZE);
+			$message .= pack('C3',0x17,0x3,0x3).pack('n',strlen($chunk)).$chunk;
+		endfor;
+		if($this->isFirst):
+			$message = pack('C6',0x14,0x3,0x3,0x0,0x1,0x1).$message;
+			$this->isFirst = false;
 		endif;
+		$this->connection->write($message,$timeout);
+	}
+	public function read(int $length,? float $timeout = null) : string {
+		while(strlen($this->buffer) < $length):
+			$this->recordTls($timeout);
+		endwhile;
+		$content = substr($this->buffer,0,$length);
+		$this->buffer = substr($this->buffer,$length);
+		return $content;
+	}
+	public function peek(int $length,? float $timeout = null) : string {
+		if(strlen($this->buffer) > 0):
+			return substr($this->buffer,0,$length);
+		else:
+			return $this->connection->peek($length,$timeout);
+		endif;
+	}
+	public function isClosed() : bool {
+		return $this->connection->isClosed();
+	}
+	public function close() : void {
+		$this->connection->close();
 	}
 }
 

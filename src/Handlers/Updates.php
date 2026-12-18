@@ -12,6 +12,8 @@ use Tak\Liveproto\Filters\Filter;
 
 use Tak\Liveproto\Filters\Middleware;
 
+use Tak\Liveproto\Tl\Schema;
+
 use Tak\Asyncio\Promise\DeferredFuture;
 
 use Tak\Asyncio\DeferredCancellation;
@@ -101,7 +103,7 @@ final class Updates {
 						$this->removeEventHandler($checker,$unique);
 					endif;
 				endif;
-			} catch(\Throwable $error){
+			} catch(Throwable $error){
 				Logging::log('Updates',$error->getMessage(),E_WARNING);
 			} finally {
 				$lock->release();
@@ -220,15 +222,15 @@ final class Updates {
 			endif;
 			$encryption = new Filter\Update('updateEncryption');
 			if($encryption->apply($update)):
-				if($update->chat instanceof \Tak\Liveproto\Tl\Types\Other\EncryptedChat):
+				if(Instance::is($update->chat,'encryptedChat')):
 					$this->client->finish_secret_chat_creation($update->chat);
-				elseif($update->chat instanceof \Tak\Liveproto\Tl\Types\Other\EncryptedChatRequested):
+				elseif(Instance::is($update->chat,'encryptedChatRequested')):
 					$this->client->accept_secret_chat($update->chat);
-				elseif($update->chat instanceof \Tak\Liveproto\Tl\Types\Other\EncryptedChatDiscarded):
+				elseif(Instance::is($update->chat,'encryptedChatDiscarded')):
 					$this->client->remove_secret($update->chat->id);
 				endif;
 			endif;
-		} catch(\Throwable $error){
+		} catch(Throwable $error){
 			Logging::log('Updates','An encrypted update was skipped : '.$error->getMessage(),E_WARNING);
 			return;
 		}
@@ -317,7 +319,7 @@ final class Updates {
 			if(is_array($modification)):
 				$arguments = array_map(fn(mixed $apply,? bool $paramCustom) : mixed => ($paramCustom and ($apply instanceof Instance) === true and ($apply instanceof Events) === false) ? Events::copy($apply) : $apply,$modification,$paramsCustom);
 				Logging::log('Updates','Handler “'.$handler['name'].'” : Calling callback with events');
-				async($handler['callback'],...$arguments)->catch(fn(\Throwable $error) : bool => error_log($error->getMessage()));
+				async($handler['callback'],...$arguments)->catch(fn(Throwable $error) : bool => error_log($error->getMessage()));
 			else:
 				Logging::log('Updates','Handler “'.$handler['name'].'” : The call to this handler was halted by the middleware – cancellation');
 			endif;
@@ -345,12 +347,12 @@ final class Updates {
 			foreach($differences as $difference):
 				$newState = $difference->state ?? $difference->intermediate_state;
 				if(isset($difference->new_messages)):
-					array_map(fn(object $newMessage) : mixed => async($this->applyUpdate(...),new \Tak\Liveproto\Tl\Types\Other\UpdateNewMessage(['message'=>$newMessage])),$difference->new_messages);
+					array_map(fn(object $newMessage) : mixed => async($this->applyUpdate(...),Schema::create('updateNewMessage',['message'=>$newMessage])),$difference->new_messages);
 				endif;
 				if(isset($difference->new_encrypted_messages)):
 					$start_qts = $newState->qts - count($difference->new_encrypted_messages);
 					$fn = function(object $newEncryptedMessage) use(&$start_qts) : void {
-						async($this->applyUpdate(...),new \Tak\Liveproto\Tl\Types\Other\UpdateNewEncryptedMessage(['message'=>$newEncryptedMessage,'qts'=>++$start_qts]));
+						async($this->applyUpdate(...),Schema::create('updateNewEncryptedMessage',['message'=>$newEncryptedMessage,'qts'=>++$start_qts]));
 					};
 					array_map($fn,$difference->new_encrypted_messages);
 				endif;
@@ -380,7 +382,7 @@ final class Updates {
 			$differences = $this->client->get_channel_difference(channel : $channel_id,pts : $pts);
 			foreach($differences as $difference):
 				if(isset($difference->new_messages)):
-					array_map(fn(object $newChannelMessage) : mixed => async($this->applyUpdate(...),new \Tak\Liveproto\Tl\Types\Other\UpdateNewChannelMessage(['message'=>$newChannelMessage])),$difference->new_messages);
+					array_map(fn(object $newChannelMessage) : mixed => async($this->applyUpdate(...),Schema::create('updateNewChannelMessage',['message'=>$newChannelMessage])),$difference->new_messages);
 				endif;
 				if(isset($difference->other_updates)):
 					array_map(fn(object $update) : mixed => async($this->applyUpdate(...),$update),$difference->other_updates);
@@ -388,7 +390,7 @@ final class Updates {
 				delay(0.5);
 				$this->setChannelPts($channel_id,$difference->pts);
 			endforeach;
-		} catch(\Throwable $error){
+		} catch(Throwable $error){
 			$this->setChannelPts($channel_id,1);
 			Logging::log('Updates','Channel '.$channel_id.' updates not being retrieved : '.$error->getMessage(),E_WARNING);
 		}
@@ -426,22 +428,22 @@ final class Updates {
 							$entity = $this->client->inputPeerUserFromMessage(peer : $this->client->inputPeerSelf(),msg_id : $update->id,user_id : $update->user_id);
 							$this->client->users->getFullUser($entity);
 						endif;
-						$update->peer_id = new \Tak\Liveproto\Tl\Types\Other\PeerUser(['user_id'=>$update->user_id]);
-						$update->from_id = new \Tak\Liveproto\Tl\Types\Other\PeerUser(['user_id'=>$update->out ? $this->client->get_peer_id('me') : $update->user_id]);
+						$update->peer_id = Schema::create('peerUser',['user_id'=>$update->user_id]);
+						$update->from_id = Schema::create('peerUser',['user_id'=>$update->out ? $this->client->get_peer_id('me') : $update->user_id]);
 					# updateShortChatMessage#4d6deea5 flags:# out:flags.1?true mentioned:flags.4?true media_unread:flags.5?true silent:flags.13?true id:int from_id:long chat_id:long message:string pts:int pts_count:int date:int fwd_from:flags.2?MessageFwdHeader via_bot_id:flags.11?long reply_to:flags.3?MessageReplyHeader entities:flags.7?Vector<MessageEntity> ttl_period:flags.25?int = Updates; #
 					elseif(isset($update->chat_id,$update->from_id)):
 						if($this->load->peers->getPeer(type : 'users',by : 'id',what : $update->from_id) == false):
 							$entity = $this->client->inputPeerUserFromMessage(peer : $this->client->inputPeerChat(chat_id : $update->chat_id),msg_id : $update->id,user_id : $update->from_id);
 							$this->client->users->getFullUser($entity);
 						endif;
-						$update->peer_id = new \Tak\Liveproto\Tl\Types\Other\PeerChat(['chat_id'=>$update->chat_id]);
-						$update->from_id = new \Tak\Liveproto\Tl\Types\Other\PeerUser(['user_id'=>$update->from_id]);
+						$update->peer_id = Schema::create('peerChat',['chat_id'=>$update->chat_id]);
+						$update->from_id = Schema::create('peerUser',['user_id'=>$update->from_id]);
 					endif;
-					$message = $update->clone(new \Tak\Liveproto\Tl\Types\Other\Message,true);
-					$newMessage = new \Tak\Liveproto\Tl\Types\Other\UpdateNewMessage(['message'=>$message,'pts'=>$update->pts,'pts_count'=>$update->pts_count]);
+					$message = $update->clone(Schema::create('message'),true);
+					$newMessage = Schema::create('updateNewMessage',['message'=>$message,'pts'=>$update->pts,'pts_count'=>$update->pts_count]);
 					$this->applyUpdate($newMessage);
 					break;
-				} catch(\Throwable $error){
+				} catch(Throwable $error){
 					Logging::log('Short Message','When completing the update : '.$error->getMessage(),E_WARNING);
 				}
 			# updateShortSentMessage#9015e101 flags:# out:flags.1?true id:int pts:int pts_count:int date:int media:flags.9?MessageMedia entities:flags.7?Vector<MessageEntity> ttl_period:flags.25?int = Updates; #
@@ -452,7 +454,7 @@ final class Updates {
 				if(isset($difference->new_messages) and count($difference->new_messages) === $update->pts_count):
 					Logging::log('Process Updates','updates.getDifference results accepted for '.$update->getClass());
 					$fn = function(object $newMessage) use(&$local_pts) : void {
-						$this->applyUpdate(new \Tak\Liveproto\Tl\Types\Other\UpdateNewMessage(['message'=>$newMessage,'pts'=>++$local_pts,'pts_count'=>1]));
+						$this->applyUpdate(Schema::create('updateNewMessage',['message'=>$newMessage,'pts'=>++$local_pts,'pts_count'=>1]));
 					};
 					array_map($fn,$difference->new_messages);
 				endif;

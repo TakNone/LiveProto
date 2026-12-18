@@ -6,8 +6,10 @@ namespace Tak\Liveproto\Tl\Methods;
 
 use Tak\Liveproto\Utils\StringTools;
 
-use DOMDocument;
+use Tak\Liveproto\Utils\Tools;
 
+use DOMDocument;
+use DOMElement;
 use DOMNode;
 
 use DOMText;
@@ -194,7 +196,7 @@ trait Entities {
 		endif;
 	}
 	private function dom(
-		DOMNode | DOMText $node,
+		DOMNode | DOMText | DOMElement $node,
 		int $offset = 0,
 		? string $message = null,
 		array $entities = array()
@@ -203,41 +205,44 @@ trait Entities {
 			$text = str_replace(['&lt;','&gt;','&amp;'],['<','>','&'],$node->wholeText);
 			$message .= $text;
 			return array(StringTools::length($text),$message,$entities);
-		endif;
-		$length = 0;
-		$entity = match($node->nodeName){
-			's' , 'strike' , 'del' => $this->messageEntityStrike(...),
-			'u' , 'underline' , 'ins' =>  $this->messageEntityUnderline(...),
-			'b' , 'bold' , 'strong' => $this->messageEntityBold(...),
-			'i' , 'italic' , 'em' => $this->messageEntityItalic(...),
-			'code' => $this->messageEntityCode(...),
-			'spoiler' , 'tg-spoiler' => $this->messageEntitySpoiler(...),
-			'span' => boolval($node->hasAttribute('class') and $node->getAttribute('class') === 'tg-spoiler') ? $this->messageEntitySpoiler(...) : null,
-			'q' , 'quote' , 'blockquote' => fn(int $offset,int $length) => $this->messageEntityBlockquote(offset : $offset,length : $length,collapsed : $node->hasAttribute('collapsed') ? true : null),
-			'pre' => fn(int $offset,int $length) => $this->messageEntityPre(offset : $offset,length : $length,language : ($code = $node->getElementsByTagName('code')->item(0) and $code->hasAttribute('class')) ? preg_replace('/^language-/',strval(null),$code->getAttribute('class')) : $node->getAttribute('language')),
-			'tg-emoji' , 'emoji' => fn(int $offset,int $length) => $this->messageEntityCustomEmoji(offset : $offset,length : $length,document_id : intval($node->hasAttribute('emoji-id') ? $node->getAttribute('emoji-id') : $node->getAttribute('id'))),
-			'tg-time' , 'time' => fn(int $offset,int $length) => boolval($node->hasAttribute('format') and preg_match('~^(?<format>r|w?[dD]?[tT]?)$~',$node->getAttribute('format'),$match)) ? $this->messageEntityFormattedDate(offset : $offset,length : $length,date : intval($node->hasAttribute('unix') ? $node->getAttribute('unix') : $node->getAttribute('date')),relative : str_contains($match['format'],'r'),day_of_week : str_contains($match['format'],'w'),short_date : str_contains($match['format'],'d'),long_date : str_contains($match['format'],'D'),short_time : str_contains($match['format'],'t'),long_time : str_contains($match['format'],'T')) : $this->messageEntityFormattedDate(offset : $offset,length : $length,date : intval($node->hasAttribute('unix') ? $node->getAttribute('unix') : $node->getAttribute('date'))),
-			'a' => fn(int $offset,int $length) => $this->href($offset,$length,$node->getAttribute('href')),
-			default => null
-		};
-		foreach($node->childNodes as $sub):
-			list($len,$message,$entities) = $this->dom($sub,$offset + $length,$message,$entities);
-			$length += $len;
-		endforeach;
-		if($entity !== null):
-			$realLength = $length;
-			for($x = strlen($message) - 1;$x >= 0;$x--):
-				if(in_array($message[$x],array(chr(32),chr(13),chr(10)))):
-					$realLength--;
-				else:
-					break;
+		elseif($node instanceof DOMElement):
+			$length = 0;
+			$entity = match($node->nodeName){
+				's' , 'strike' , 'del' => $this->messageEntityStrike(...),
+				'u' , 'underline' , 'ins' =>  $this->messageEntityUnderline(...),
+				'b' , 'bold' , 'strong' => $this->messageEntityBold(...),
+				'i' , 'italic' , 'em' => $this->messageEntityItalic(...),
+				'code' => $this->messageEntityCode(...),
+				'spoiler' , 'tg-spoiler' => $this->messageEntitySpoiler(...),
+				'span' => boolval($node->hasAttribute('class') and $node->getAttribute('class') === 'tg-spoiler') ? $this->messageEntitySpoiler(...) : null,
+				'q' , 'quote' , 'blockquote' => fn(int $offset,int $length) => $this->messageEntityBlockquote(offset : $offset,length : $length,collapsed : $node->hasAttribute('collapsed') ? true : null),
+				'pre' => fn(int $offset,int $length) => $this->messageEntityPre(offset : $offset,length : $length,language : ($code = $node->getElementsByTagName('code')->item(0) and $code->hasAttribute('class')) ? preg_replace('/^language-/',strval(null),$code->getAttribute('class')) : $node->getAttribute('language')),
+				'tg-emoji' , 'emoji' => fn(int $offset,int $length) => $this->messageEntityCustomEmoji(offset : $offset,length : $length,document_id : intval($node->hasAttribute('emoji-id') ? $node->getAttribute('emoji-id') : $node->getAttribute('id'))),
+				'tg-time' , 'time' => fn(int $offset,int $length) => boolval($node->hasAttribute('format') and preg_match('~^(?<format>r|w?[dD]?[tT]?)$~',$node->getAttribute('format'),$match)) ? $this->messageEntityFormattedDate(offset : $offset,length : $length,date : intval($node->hasAttribute('unix') ? $node->getAttribute('unix') : $node->getAttribute('date')),relative : str_contains($match['format'],'r'),day_of_week : str_contains($match['format'],'w'),short_date : str_contains($match['format'],'d'),long_date : str_contains($match['format'],'D'),short_time : str_contains($match['format'],'t'),long_time : str_contains($match['format'],'T')) : $this->messageEntityFormattedDate(offset : $offset,length : $length,date : intval($node->hasAttribute('unix') ? $node->getAttribute('unix') : $node->getAttribute('date'))),
+				'a' => fn(int $offset,int $length) => $this->href($offset,$length,$node->getAttribute('href')),
+				default => null
+			};
+			foreach($node->childNodes as $sub):
+				list($len,$message,$entities) = $this->dom($sub,$offset + $length,$message,$entities);
+				$length += $len;
+			endforeach;
+			if($entity !== null):
+				$realLength = $length;
+				for($x = strlen($message) - 1;$x >= 0;$x--):
+					if(in_array($message[$x],array(chr(32),chr(13),chr(10)))):
+						$realLength--;
+					else:
+						break;
+					endif;
+				endfor;
+				if($realLength > 0):
+					$entities []= $entity($offset,$realLength);
 				endif;
-			endfor;
-			if($realLength > 0):
-				$entities []= $entity($offset,$realLength);
 			endif;
+			return array($length,$message,$entities);
+		else:
+			return array(0,$message,$entities);
 		endif;
-		return array($length,$message,$entities);
 	}
 	public function html_escape(string $text) : string {
 		return str_replace(['&','<','>'],['&amp;','&lt;','&gt;'],$text);
@@ -259,7 +264,7 @@ trait Entities {
 			$entity = $entities[$i] = clone $object;
 			$entity->text = StringTools::substr($text,$entity->offset,$entity->length);
 			if(isset($entity->url)):
-				$entity->open = static fn(mixed ...$args) : string | false => @file_get_contents($entity->url,...$args);
+				$entity->open = static fn(mixed ...$args) : string | false => Tools::fetch($entity->url,...$args);
 			endif;
 		endforeach;
 		return $entities;

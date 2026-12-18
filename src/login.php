@@ -8,6 +8,8 @@ use Tak\Liveproto\Network\Client;
 
 use Tak\Liveproto\Enums\Authentication;
 
+use Tak\Liveproto\Utils\Instance;
+
 defined('LOGO_SVG') || define('LOGO_SVG',<<<SVG
 <svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="288.58 338.44 595.97 535.54">
 	<path fill="#227ca0" d="   M 432.12 417.70   C 432.25 422.40 432.54 425.95 431.41 431.14   Q 429.95 435.17 428.51 439.12   Q 425.00 448.72 417.93 455.08   Q 412.15 460.28 401.86 464.60   A 2.83 2.73 31.2 0 1 400.85 464.83   Q 399.36 464.87 397.49 465.36   Q 389.79 467.37 381.92 466.24   Q 359.72 463.04 348.02 443.51   Q 344.23 437.19 343.09 430.26   Q 341.93 423.14 343.04 414.52   L 346.18 400.48   Q 351.76 385.29 360.37 371.59   C 365.93 362.75 374.85 349.97 382.64 340.74   Q 385.78 337.02 390.37 339.32   Q 392.02 340.15 394.15 343.12   C 405.08 358.35 413.39 369.65 421.55 384.96   Q 428.00 397.07 430.80 410.79   Q 431.53 414.34 432.12 417.70   Z   M 388.08 352.97   A 0.75 0.75 0.0 0 0 387.13 353.15   Q 372.55 371.28 361.87 391.62   Q 355.88 403.02 353.40 415.08   C 349.95 431.89 359.13 448.03 374.75 454.17   C 383.76 457.71 393.87 457.52 402.51 453.26   Q 419.23 445.02 421.64 426.18   Q 422.09 422.68 421.09 416.46   Q 419.05 403.73 413.75 393.24   C 406.66 379.22 398.20 367.13 388.95 353.84   Q 388.52 353.22 388.08 352.97   Z"></path>
@@ -50,7 +52,7 @@ try {
 			$code = trim($_POST['code']);
 			try {
 				$authorization = $this->sign_in(code : $code);
-				if($authorization instanceof \Tak\Liveproto\Tl\Types\Auth\AuthorizationSignUpRequired):
+				if(Instance::is($authorization,'auth.authorizationSignUpRequired')):
 					$this->sign_up(first_name : 'Live',last_name : 'Proto');
 				endif;
 			} catch(\Throwable $e){

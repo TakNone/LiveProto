@@ -4,11 +4,13 @@ declare(strict_types = 1);
 
 namespace Tak\Liveproto\Network;
 
-use Tak\Liveproto\Utils\Tools;
+use Tak\Liveproto\Crypto\Obfuscation;
 
 use Tak\Liveproto\Utils\Logging;
 
 use Tak\Liveproto\Utils\TlsHello;
+
+use Tak\Asyncio\Socket\Connection;
 
 use Tak\Asyncio\Socket\StreamSocket;
 
@@ -20,11 +22,11 @@ final class TlsHandshake {
 	public function __construct(public array $proxy){
 		list($this->secret,$this->secretDomain) = $this->separate(strval($proxy['secret']));
 	}
-	public function exchange(StreamSocket $socket,bool $useLegacy) : object {
-		$this->doHandshake($socket,$useLegacy);
-		return new TlsSocket($socket);
+	public function exchange(StreamSocket $socket,bool $useLegacy,float $timeout = -1) : object {
+		$this->doHandshake($socket,$useLegacy,$timeout);
+		return new TlsSocket(new Connection($socket));
 	}
-	public function doHandshake(StreamSocket $socket,bool $useLegacy) : void {
+	public function doHandshake(StreamSocket $socket,bool $useLegacy,float $timeout = -1) : void {
 		$hello = new TlsHello($this->secretDomain);
 		$buffer = $hello->writeToBuffer($useLegacy ? TlsHello::OPS_LEGACY : TlsHello::OPS);
 		if(empty($buffer) === false):
@@ -32,7 +34,7 @@ final class TlsHandshake {
 			$timeBytes = pack('V',time());
 			$hmacBytes = substr($hmac,0,28).($timeBytes ^ substr($hmac,28,4));
 			$tempBuffer = substr($buffer,0,11).$hmacBytes.substr($buffer,11 + 32);
-			$socket->write($tempBuffer);
+			$socket->write($tempBuffer,$timeout);
 		endif;
 		$chunk = null;
 		readBuffer:
@@ -40,7 +42,7 @@ final class TlsHandshake {
 				if($socket->isClosed()):
 					throw new \RuntimeException('The connection may have been closed due to sending incorrect information to the proxy');
 				else:
-					$read = $socket->read();
+					$read = $socket->read(null,$timeout);
 					if(is_string($read) === false or strlen($read) === 0):
 						throw new \RuntimeException('Connection closed by remote host ( EOF ) !');
 					endif;
@@ -49,15 +51,13 @@ final class TlsHandshake {
 			} while(empty($chunk));
 		$length = strlen($chunk);
 		if($length > 64 * 1024):
-			Logging::log('Tls Handshake','TLS client hello too much data',E_ERROR);
-			$socket->close();
+			throw new \RuntimeException('TLS client hello too much data');
 		elseif($length >= 16):
 			if(substr($chunk,0,3) === pack('C3',0x16,0x3,0x3)):
 				$len1 = intval(ord($chunk[3]) << 8) | ord($chunk[4]);
 				if($len1 > 64 * 1024 - 5):
-					Logging::log('Tls Handshake','TLS len1 invalid',E_ERROR);
-					$socket->close();
-				elseif($length >= intval($hello2Start = $len1 + 5)):
+					throw new \RuntimeException('TLS len1 invalid');
+				elseif($length >= intval($hello2Start = $len1 + 5) + 11):
 					if(substr($chunk,$hello2Start,9) === pack('C9',0x14,0x3,0x3,0x0,0x1,0x1,0x17,0x3,0x3)):
 						$len2 = intval(ord($chunk[$hello2Start + 9]) << 8) | ord($chunk[$hello2Start + 10]);
 						if($len2 <= 64 * 1024 - $len1 - 5 - 11):
@@ -68,34 +68,32 @@ final class TlsHandshake {
 								if(hash_equals(substr($chunk,11,32),$hmac)):
 									Logging::log('Tls Handshake','TLS hello complete');
 								else:
-									Logging::log('Tls Handshake','TLS hash mismatch',E_ERROR);
-									$socket->close();
+									throw new \RuntimeException('TLS hash mismatch');
 								endif;
 							else:
 								Logging::log('Tls Handshake','TLS client hello wait for more data',E_NOTICE);
 								goto readBuffer;
 							endif;
 						else:
-							Logging::log('Tls Handshake','TLS len2 invalid',E_ERROR);
-							$socket->close();
+							throw new \RuntimeException('TLS len2 invalid');
 						endif;
 					else:
-						Logging::log('Tls Handshake','TLS hello2 mismatch',E_ERROR);
-						$socket->close();
+						throw new \RuntimeException('TLS hello2 mismatch');
 					endif;
 				else:
 					Logging::log('Tls Handshake','TLS client hello wait for more data',E_NOTICE);
 					goto readBuffer;
 				endif;
 			else:
-				Logging::log('Tls Handshake','TLS hello1 mismatch',E_ERROR);
-				$socket->close();
+				throw new \RuntimeException('TLS hello1 mismatch');
 			endif;
+		else:
+			goto readBuffer;
 		endif;
 	}
 	public function separate(string $secret) : array {
-		$bytes = ctype_xdigit($secret) ? hex2bin($secret) : Tools::base64_url_decode($secret);
-		$raw =  substr($bytes,intval(strlen($bytes) > 17 and strcasecmp($secret,'ee') === 1));
+		$bytes = Obfuscation::fromLink($secret);
+		$raw = substr($bytes,intval(Obfuscation::emulateTls($bytes)));
 		return array(substr($raw,0,16),substr($raw,16));
 	}
 }

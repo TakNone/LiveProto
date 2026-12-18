@@ -18,6 +18,10 @@ use Tak\Liveproto\Enums\TransferKind;
 
 use Tak\Liveproto\Attributes\Type;
 
+use Tak\Liveproto\Utils\Instance;
+
+use Tak\Attributes\Common\Vector;
+
 use ArrayIterator;
 
 use InfiniteIterator;
@@ -33,6 +37,8 @@ use function Tak\Asyncio\File\openFile;
 use function Tak\Asyncio\File\isDirectory;
 
 use function Tak\Asyncio\File\move;
+
+use function Tak\Asyncio\Http\get;
 
 trait Download {
 	private const ONE_MB = (1 << 20);
@@ -207,11 +213,11 @@ trait Download {
 		});
 		Logging::log('Download','A total of '.count($connections).' connections were received');
 		$clients = new InfiniteIterator(new ArrayIterator($connections));
-		if($getFile instanceof \Tak\Liveproto\Tl\Types\Upload\FileCdnRedirect):
+		if(Instance::is($getFile,'upload.fileCdnRedirect')):
 			$client = $this->switchDC(dc_id : $getFile->dc_id,cdn : true,media : true,renew : true);
 			while($size > $offset or $size <= 0):
 				$cdnFile = $client->upload->getCdnFile(file_token : $getFile->file_token,offset : $offset,limit : $limit,timeout : 10);
-				if($cdnFile instanceof \Tak\Liveproto\Tl\Types\Upload\CdnFileReuploadNeeded):
+				if(Instance::is($cdnFile,'upload.cdnFileReuploadNeeded')):
 					try {
 						$client->upload->reuploadCdnFile(file_token : $getFile->file_token,request_token : $cdnFile->request_token);
 						continue;
@@ -248,7 +254,7 @@ trait Download {
 					endif;
 				endif;
 			endwhile;
-		elseif($getFile instanceof \Tak\Liveproto\Tl\Types\Upload\File):
+		elseif(Instance::is($getFile,'upload.file')):
 			$start = microtime(true);
 			while($pause === false):
 				$requests = array();
@@ -447,10 +453,10 @@ trait Download {
 		? string $iv = null,
 		TransferKind $transfer_kind = TransferKind::FILE
 	) : mixed {
-		if($file instanceof \Tak\Liveproto\Tl\Types\Other\MessageMediaPhoto):
+		if(Instance::is($file,'messageMediaPhoto')):
 			$file = $file->photo ? $file->photo : throw new \InvalidArgumentException('The message does not contain the photo property !');
 		endif;
-		if($file instanceof \Tak\Liveproto\Tl\Types\Other\Photo):
+		if(Instance::is($file,'photo')):
 			$dc_id = $file->dc_id;
 			if($big):
 				$file->sizes = $this->photoCachedIgnore($file->sizes);
@@ -476,17 +482,17 @@ trait Download {
 		? string $iv = null,
 		TransferKind $transfer_kind = TransferKind::FILE
 	) : mixed {
-		if($file instanceof \Tak\Liveproto\Tl\Types\Other\User or $file instanceof \Tak\Liveproto\Tl\Types\Other\Chat or $file instanceof \Tak\Liveproto\Tl\Types\Other\Channel):
+		if(Instance::is($file,'user','chat','channel')):
 			$size = -1;
 			$peer = $this->get_input_peer($file->id);
 			$photo = $file->photo ? $file->photo : throw new \InvalidArgumentException('The user does not contain the photo property !');
 			$dc_id = $photo->dc_id;
 			$location = $this->inputPeerPhotoFileLocation(peer : $peer,photo_id : $photo->photo_id,big : $big);
 			return $this->perform_download($to,$size,$dc_id,$location,$progresscallback,$key,$iv,$transfer_kind);
-		elseif($file instanceof \Tak\Liveproto\Tl\Types\Other\UserFull):
+		elseif(Instance::is($file,'userFull')):
 			$photo = $file->profile_photo ? $file->profile_photo : throw new \InvalidArgumentException('The user does not contain the profile photo property !');
 			return $this->download_photo($to,$photo,$big,$progresscallback,$key,$iv,$transfer_kind);
-		elseif($file instanceof \Tak\Liveproto\Tl\Types\Other\ChatFull or $file instanceof \Tak\Liveproto\Tl\Types\Other\ChannelFull):
+		elseif(Instance::is($file,'chatFull','channelFull')):
 			$photo = $file->chat_photo ? $file->chat_photo : throw new \InvalidArgumentException('The user does not contain the chat photo property !');
 			return $this->download_photo($to,$photo,$big,$progresscallback,$key,$iv);
 		else:
@@ -503,10 +509,10 @@ trait Download {
 		? string $iv = null,
 		TransferKind $transfer_kind = TransferKind::FILE
 	) : mixed {
-		if($file instanceof \Tak\Liveproto\Tl\Types\Other\MessageMediaDocument):
+		if(Instance::is($file,'messageMediaDocument')):
 			$file = $file->document ? $file->document : throw new \InvalidArgumentException('The message does not contain the document property !');
 		endif;
-		if($file instanceof \Tak\Liveproto\Tl\Types\Other\Document):
+		if(Instance::is($file,'document')):
 			$dc_id = $file->dc_id;
 			$size = $file->size;
 			if($file->thumbs === null or $thumb === false):
@@ -539,14 +545,14 @@ trait Download {
 	) : mixed {
 		$url = isset($file->url) ? $file->url : throw new \InvalidArgumentException('The web document does not contain the url property !');
 		$mimeType = isset($file->mime_type) ? $file->mime_type : null;
-		$headers = get_headers($url,true);
-		if($headers !== false):
-			$headers = array_change_key_case($headers,CASE_LOWER);
-			if(isset($headers['content-type'])):
-				$mimeType = $headers['content-type'];
-			endif;
-		endif;
-		$buffer = @file_get_contents($url);
+		try {
+			$response = get($url);
+			$mimeType = $response->getContentType() ?: $mimeType;
+			$buffer = $response->isOk() ? $response->read() : false;
+		} catch(Throwable $error){
+			Logging::log('Download',$error->getMessage(),E_WARNING);
+			$buffer = false;
+		}
 		if(is_string($buffer)):
 			return $this->apply_raw_buffer($to,$buffer,$progresscallback,$key,$iv,$transfer_kind,$mimeType);
 		else:
@@ -572,17 +578,17 @@ trait Download {
 		? string $iv = null,
 		TransferKind $transfer_kind = TransferKind::FILE
 	) : mixed {
-		if($file instanceof \Tak\Liveproto\Tl\Types\Other\UpdateNewEncryptedMessage):
+		if(Instance::is($file,'updateNewEncryptedMessage')):
 			$file = $file->decrypted;
 		endif;
-		if($file instanceof \Tak\Liveproto\Tl\Types\Secret\DecryptedMessage):
+		if(Instance::is($file,'secret.decryptedMessage')):
 			if(is_object($file->media)):
 				$key = $file->media->key;
 				$iv = $file->media->iv;
 				$file = $file->file;
 			endif;
 		endif;
-		if($file instanceof \Tak\Liveproto\Tl\Types\Other\EncryptedFile):
+		if(Instance::is($file,'encryptedFile')):
 			if(is_null($key) === false and is_null($iv) === false):
 				$hash = new Binary();
 				$hash->write(md5($key.$iv,true));
@@ -612,15 +618,15 @@ trait Download {
 		TransferKind $transfer_kind = TransferKind::FILE
 	) : mixed {
 		try {
-			if($media instanceof \Tak\Liveproto\Tl\Types\Other\MessageMediaContact or $media instanceof \Tak\Liveproto\Tl\Types\Other\InputMediaContact or $media instanceof \Tak\Liveproto\Tl\Types\Other\BotInlineMessageMediaContact or $media instanceof \Tak\Liveproto\Tl\Types\Other\InputBotInlineMessageMediaContact):
+			if(Instance::is($media,'messageMediaContact','inputMediaContact','botInlineMessageMediaContact','inputBotInlineMessageMediaContact')):
 				return $this->download_contact($destination,$media,$progresscallback,$key,$iv,$transfer_kind);
-			elseif($media instanceof \Tak\Liveproto\Tl\Types\Other\WebDocument or $media instanceof \Tak\Liveproto\Tl\Types\Other\WebDocumentNoProxy):
+			elseif(Instance::is($media,'webDocument','webDocumentNoProxy')):
 				return $this->download_web_document($destination,$media,$progresscallback,$key,$iv,$transfer_kind);
-			elseif($media instanceof \Tak\Liveproto\Tl\Types\Other\MessageMediaDocument or $media instanceof \Tak\Liveproto\Tl\Types\Other\Document):
+			elseif(Instance::is($media,'messageMediaDocument','document')):
 				return $this->download_document($destination,$media,$thumb,$big,$progresscallback,$key,$iv,$transfer_kind);
-			elseif($media instanceof \Tak\Liveproto\Tl\Types\Other\MessageMediaPhoto or $media instanceof \Tak\Liveproto\Tl\Types\Other\Photo):
+			elseif(Instance::is($media,'messageMediaPhoto','photo')):
 				return $this->download_photo($destination,$media,$big,$progresscallback,$key,$iv,$transfer_kind);
-			elseif($media instanceof \Tak\Liveproto\Tl\Types\Other\UpdateNewEncryptedMessage or $media instanceof \Tak\Liveproto\Tl\Types\Secret\DecryptedMessage or $media instanceof \Tak\Liveproto\Tl\Types\Other\EncryptedFile):
+			elseif(Instance::is($media,'updateNewEncryptedMessage','secret.decryptedMessage','encryptedFile')):
 				return $this->download_secret_file($destination,$media,$progresscallback,$key,$iv,$transfer_kind);
 			else:
 				return $this->download_profile_photo($destination,$media,$big,$progresscallback,$key,$iv,$transfer_kind);
@@ -649,7 +655,7 @@ trait Download {
 			default => throw new \InvalidArgumentException('Invalid photoSize for get cache of it !')
 		};
 	}
-	protected function photoCachedIgnore(#[Vector(new Type('PhotoSize'))] array $photoSizes) : object {
+	protected function photoCachedIgnore(#[Vector(new Type('PhotoSize'))] array $photoSizes) : array {
 		$photoSizes = array_filter($photoSizes,fn(object $photoSize) : bool => in_array($photoSize->getClass(),array('photoCachedSize','photoStrippedSize')) === false);
 		if(empty($photoSizes)):
 			throw new \InvalidArgumentException('There is no PhotoSize that does not require caching');
@@ -660,14 +666,14 @@ trait Download {
 		if(is_object($type)):
 			/** @deprecated */
 			return match(true){
-				$type instanceof \Tak\Liveproto\Tl\Types\Storage\FileJpeg => 'jpeg',
-				$type instanceof \Tak\Liveproto\Tl\Types\Storage\FileGif => 'gif',
-				$type instanceof \Tak\Liveproto\Tl\Types\Storage\FilePng => 'png',
-				$type instanceof \Tak\Liveproto\Tl\Types\Storage\FilePdf => 'pdf',
-				$type instanceof \Tak\Liveproto\Tl\Types\Storage\FileMp3 => 'mp3',
-				$type instanceof \Tak\Liveproto\Tl\Types\Storage\FileMov => 'mov',
-				$type instanceof \Tak\Liveproto\Tl\Types\Storage\FileMp4 => 'mp4',
-				$type instanceof \Tak\Liveproto\Tl\Types\Storage\FileWebp => 'webp',
+				Instance::is($type,'storage.fileJpeg') => 'jpeg',
+				Instance::is($type,'storage.fileGif') => 'gif',
+				Instance::is($type,'storage.filePng') => 'png',
+				Instance::is($type,'storage.filePdf') => 'pdf',
+				Instance::is($type,'storage.fileMp3') => 'mp3',
+				Instance::is($type,'storage.fileMov') => 'mov',
+				Instance::is($type,'storage.fileMp4') => 'mp4',
+				Instance::is($type,'storage.fileWebp') => 'webp',
 				default => null
 			};
 		else:
