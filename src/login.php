@@ -460,7 +460,7 @@ $stage = $this->load->step->value;
 				</div>
 				<h1>Verification Code</h1>
 				<p class="subtitle">
-					We sent a 5-digit code to 
+					We sent a 6-digit code to 
 					<?= htmlspecialchars($this->load->phonenumber) ?>
 				</p>
 				<div class="step-indicator">
@@ -471,7 +471,7 @@ $stage = $this->load->step->value;
 				<form method="POST">
 					<div class="form-group">
 						<label class="input-label"><i class="fas fa-shield-alt"></i> Verification Code</label>
-						<input type="text" class="input-field" name="code" placeholder="Enter 5-digit code" pattern="[0-9]{5}" maxlength="5" required autofocus>
+						<input type="text" class="input-field" name="code" placeholder="Enter 6-digit code" pattern="[0-9]{6}" maxlength="6" required autofocus>
 					</div>
 					<button type="submit" name="sign_in" class="submit-btn">Verify Code</button>
 					<a class="back-btn" onclick="history.back()"><i class="fas fa-arrow-left"></i> Back</a>
@@ -558,7 +558,7 @@ $stage = $this->load->step->value;
 		const codeInput = document.querySelector('input[name="code"]');
 		if(codeInput){
 			codeInput.addEventListener('input',function(){
-				if(this.value.length === 5){
+				if(this.value.length === 6){
 					this.form.submit();
 				}
 			});
